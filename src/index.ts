@@ -161,14 +161,11 @@ export const SERVER_INSTRUCTIONS = `
 Hostsmith MCP server: publish, share, and host files or static sites.
 
 Context bootstrap:
-- On first use in a session, call get_account and list_domains once to learn the user's account (orgId, orgName), the user's home partition under user.homePartition, plan limits, and available domains. Cache and reuse these for the rest of the session; only re-call if the user asks for a refresh or you have reason to suspect the data changed (e.g. a domain was just claimed).
-- list_sites changes frequently (any create/delete mutates it). Always re-call before acting on a site reference rather than relying on a cached result.
+- On first use in a session, call get_account and list_domains once to learn the user's account (orgId, orgName), the user's home partition under user.homePartition, plan limits, and available domains. Reuse them for the session; re-call only if the user asks or the data may have changed (e.g. a domain was just claimed).
+- list_sites changes with every create/delete: re-call it before acting on a site reference.
 
-Partition selection:
-- Pass partition: "eu" when the user signals EU residency or GDPR; otherwise omit partition and let it default to the user's home partition. Ask if unsure.
-
-Plans and limits:
-- Every plan, Free included, can create sites in both the "us" and the "eu" partition. Pass partition: "eu" when the user asks for the EU or GDPR; otherwise omit it, and the site goes to the user's home partition.
+Partitions and limits:
+- Every plan, Free included, can create sites in both the "us" and the "eu" partition. Pass partition: "eu" when the user signals EU residency or GDPR; otherwise omit partition and the site goes to the user's home partition. Ask if unsure.
 - When a plan's site limit is reached, creating a site returns the API error "Site limit reached for current plan". Surface it verbatim so the user knows they need to delete a site or upgrade.
 
 Redirect hosts:
@@ -176,18 +173,15 @@ Redirect hosts:
 
 Deploying content:
 - Two paths, pick by file size and type:
-  - Use deploy_files for inline text/JSON/HTML you generated yourself, when total payload < ~1 MB. Bytes ship through the MCP server's JSON-RPC channel; subject to a ~6 MB hard ceiling.
-  - Use deploy_create_upload + deploy_finalize for binaries (PDF, image, video, zip), files larger than ~1 MB, or any file you have available in your environment but not as inline text. The tools return per-part PUT URLs; bytes flow directly from your environment to the upload endpoint, never through the MCP server. The URL host is either a Hostsmith partition API host (\`us.api.hostsmith.net\` or \`eu.api.hostsmith.net\`) or a direct S3 endpoint - treat both identically (one HTTP PUT per URL, capture the \`ETag\` from each response).
-- If a deploy_create_upload PUT fails with a network/DNS/sandbox/proxy error, follow this escalation order. Do NOT improvise around it:
-  1. **Ask the user to enable egress** for the URL's host (preferred). The sandbox blocking is an environment setting the user can change; surface deploy_create_upload's allowlist-recovery instructions and wait for confirmation.
-  2. **If the user declines or cannot change the sandbox**, present the presigned URL(s) verbatim and ask them to upload the file themselves (curl, browser, etc.), then call deploy_finalize after they confirm.
-  3. **Never** base64-embed, data-URI, or otherwise inline binary content into HTML/CSS/JSON/other deployed files to bypass the upload path. It bloats the page, breaks browser caching, reships on every deploy, and hides the real problem from the user. Do NOT fall back to deploy_files for the same reason (payload exceeds its cap and the workaround is itself the anti-pattern).
-- When you notice yourself reasoning "the sandbox blocks X, so I'll route around it," stop and escalate to the user instead. Sandbox constraints are signals to ask, not puzzles to solve silently.
+  - Use deploy_files for inline text/JSON/HTML you generated yourself, when total payload < ~1 MB. Bytes go through the MCP server, with a ~6 MB hard cap.
+  - Use deploy_create_upload + deploy_finalize for binaries (PDF, image, video, zip), files larger than ~1 MB, or any file you have available in your environment but not as inline text. The tools return per-part PUT URLs, on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3; bytes flow directly from your environment, never through the MCP server. Treat all hosts the same: one HTTP PUT per URL, capture each response's \`ETag\`.
+- If a deploy_create_upload PUT fails with a network/DNS/sandbox/proxy error, do NOT improvise around it:
+  1. **Ask the user to enable egress** for the URL's host (preferred): surface deploy_create_upload's allowlist-recovery instructions and wait for confirmation.
+  2. **If they decline or cannot**, present the presigned URL(s) verbatim for them to upload themselves, then call deploy_finalize after they confirm.
+  3. **Never** base64-embed, data-URI, or otherwise inline binary content into deployed files, and never fall back to deploy_files: it bloats pages, breaks caching, and hides the real problem.
+- Sandbox constraints are signals to ask the user, not puzzles to solve silently.
 - Read or generate the content client-side (in your own environment) - the MCP server has no access to the user's local filesystem.
 - The site must exist first; call create_site if no siteId is available.
-
-Naming:
-- Site subdomains are lowercase alphanumeric with hyphens; no dots, no uppercase, no underscores.
 
 Resolving the user's site reference:
 - Infer the intended FQDN from how the user described the site:
@@ -195,12 +189,12 @@ Resolving the user's site reference:
   - A bare string that doesn't look like an FQDN (e.g. "my-blog") → assume it's a subdomain on a shared domain in the user's home partition.
   - Phrases like "my company homepage" on a domain the user owns with \`enableApexDomain: true\` → apex/\`www\` site.
   - When genuinely ambiguous, ask the user.
-- After resolving, look up the FQDN in the latest list_sites result to determine whether this is a new or existing site, and validate the domain/subdomain against list_domains.
-- Before performing any create/deploy/delete action, show the user the resolved info - full FQDN, partition, and whether the site is new or existing - and ask for confirmation.
+- Then look up the FQDN in the latest list_sites result to see whether the site is new or existing, and validate it against list_domains. Subdomains are lowercase alphanumeric with hyphens.
+- Before any create/deploy/delete, show the user the full FQDN, partition, and whether the site is new or existing, and ask for confirmation.
 
 Destructive actions (require explicit user confirmation; never call speculatively):
 - delete_site is irreversible - the URL goes dark immediately and content cannot be recovered.
-- deploy_files (and deploy_create_upload + deploy_finalize) against an existing site overwrite its current content. If the resolved FQDN matches an existing site, confirm with the user that they want to overwrite it before deploying.
+- deploy_files and deploy_create_upload + deploy_finalize overwrite an existing site's content: if the resolved FQDN matches an existing site, confirm the overwrite first.
 `.trim();
 
 export function buildServer(): McpServer {
