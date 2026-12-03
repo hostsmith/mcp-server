@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { MCP_SERVER_CARD_PATH, getServerCard } from "./serverCard.js";
+import { acceptNullAsOmittedInShape, isArgumentShape } from "./optionalArgs.js";
 
 export const PKG_VERSION: string = (() => {
   // Resolve package.json relative to the compiled dist/ or source src/ dir
@@ -214,11 +215,13 @@ export function buildServer(): McpServer {
   );
 
   // Every tool runs with its name, site id and org id prefix at hand, so a
-  // refusal's log line says which call it was (logToolError)
+  // refusal's log line says which call it was (logToolError). Its optional
+  // arguments take null as omitted (acceptNullAsOmitted).
   const registerTool = server.tool.bind(server) as (...params: unknown[]) => unknown;
   server.tool = ((name: string, ...rest: unknown[]) => {
     const handler = rest.pop() as (args: unknown, extra: { authInfo?: AuthInfo }) => unknown;
-    return registerTool(name, ...rest, (args: unknown, extra: { authInfo?: AuthInfo }) => {
+    const params = rest.map((param) => (isArgumentShape(param) ? acceptNullAsOmittedInShape(param) : param));
+    return registerTool(name, ...params, (args: unknown, extra: { authInfo?: AuthInfo }) => {
       const siteId = (args as { siteId?: unknown } | undefined)?.siteId;
       const context: ToolCallContext = {
         tool: name,
