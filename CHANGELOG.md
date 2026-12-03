@@ -2,6 +2,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.2 - 2026-12-03
+#### Bug Fixes
+- use the same description in the plugin manifest - (e3f4bb0) - gp42-ops (GitHub)
+- describe the server by what it does for users - (ac95b2e) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.1 - 2026-11-23
 #### Bug Fixes
 - log every tool error with its status and code - (0d88615) - gp42-ops (GitHub)
