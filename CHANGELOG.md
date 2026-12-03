@@ -2,6 +2,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.3 - 2026-12-03
+#### Bug Fixes
+- keep the server instructions under 4000 characters - (263e560) - gp42-ops (GitHub)
+- accept null for every optional tool argument - (bc4cdae) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.2 - 2026-12-03
 #### Bug Fixes
 - use the same description in the plugin manifest - (e3f4bb0) - gp42-ops (GitHub)
