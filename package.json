@@ -2,7 +2,7 @@
   "name": "@hostsmith/mcp-server",
   "version": "1.8.1",
   "mcpName": "io.github.hostsmith/mcp-server",
-  "description": "MCP server for the Hostsmith hosting platform",
+  "description": "Publish what your AI made (HTML, ZIP or PDF) to a live HTTPS link. Free plan, EU or US hosting.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
