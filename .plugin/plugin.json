@@ -1,7 +1,7 @@
 {
   "name": "Hostsmith",
   "version": "1.8.1",
-  "description": "Deploy static sites on Hostsmith - give it a file, get a live HTTPS URL. EU/US residency.",
+  "description": "Publish what your AI made (HTML, ZIP or PDF) to a live HTTPS link. Free plan, EU or US hosting.",
   "logo": "https://hostsmith.net/img/icons/android-chrome-512x512.png",
   "author": {
     "name": "Hostsmith",
