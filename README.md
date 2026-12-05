@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-compatible-0a7bbb.svg)](https://modelcontextprotocol.io)
 
-[![Hostsmith MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/io.github.hostsmith/mcp-server/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.hostsmith/mcp-server)
+[![hostsmith/mcp-server MCP server](https://glama.ai/mcp/servers/hostsmith/mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/hostsmith/mcp-server)
 [![Hostsmith MCP on mcprush](https://mcprush.com/badge/hostsmith-mcp/score.svg)](https://mcprush.com/to/hostsmith-mcp?ref=badge)
 
 Publish what your AI made (HTML, ZIP or PDF) to a live HTTPS link. Free plan, EU or US hosting.
