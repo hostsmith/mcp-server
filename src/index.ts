@@ -75,6 +75,21 @@ function partitionUrlsFromEnv():
   };
 }
 
+// The line create_site adds after the API's JSON: a new site is empty until
+// something is deployed to it, so name the address and the deploy tools.
+// The url is read loosely: older API versions return only the siteId.
+function createdSiteNextStep(
+  result: object,
+  kind?: "site" | "redirect",
+): string {
+  const url = (result as { url?: unknown }).url;
+  const at = typeof url === "string" && url ? ` at ${url}` : "";
+  if (kind === "redirect") {
+    return `Redirect host created${at}. It forwards nothing until you add its rules with set_redirects or add_redirect.`;
+  }
+  return `Site created${at}. It has no files yet and stays empty until you deploy to it: use deploy_files for small inline text, or deploy_create_upload + deploy_finalize for binaries or files over ~1 MB.`;
+}
+
 // Product token for the User-Agent of every API call; the SDK appends its
 // own. The public API uses it to tell MCP traffic from direct API clients.
 const USER_AGENT = `hostsmith-mcp-server/${PKG_VERSION}`;
@@ -375,7 +390,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "create_site",
-    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. After creation, deploy content with \`deploy_files\` (small inline text) or \`deploy_create_upload\` + \`deploy_finalize\` (binaries / files > ~1 MB, uploaded directly to S3). The site-resolution and confirmation flow is described in the global server instructions; the rules below are specific to this tool's parameters.
+    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB (uploaded directly to S3). The site-resolution and confirmation flow is described in the global server instructions; the rules below are specific to this tool's parameters.
 
 \`domain\` MUST be one of the domains returned by \`list_domains\` for this user - never invent or assume one. The selected domain must be in \`active\` status; if it isn't, surface the problem to the user instead of attempting creation. \`partition\` passed to this tool MUST match the partition of the selected domain.
 
@@ -416,7 +431,10 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         const client = createClient(getToken(extra), partition);
         const result = await client.sites.create({ domain, subdomain, kind });
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          content: [
+            { type: "text", text: JSON.stringify(result, null, 2) },
+            { type: "text", text: createdSiteNextStep(result, kind) },
+          ],
         };
       } catch (err) {
         return {
