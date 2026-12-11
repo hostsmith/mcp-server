@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.4 - 2026-12-11
+#### Bug Fixes
+- say a new site is empty until something is deployed to it - (f3549bb) - gp42-ops (GitHub)
+#### Documentation
+- use the Glama server badge in the README - (0c3eb1c) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.3 - 2026-12-03
 #### Bug Fixes
 - keep the server instructions under 4000 characters - (263e560) - gp42-ops (GitHub)
