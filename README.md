@@ -9,7 +9,7 @@
 [![hostsmith/mcp-server MCP server](https://glama.ai/mcp/servers/hostsmith/mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/hostsmith/mcp-server)
 [![Hostsmith MCP on mcprush](https://mcprush.com/badge/hostsmith-mcp/score.svg)](https://mcprush.com/to/hostsmith-mcp?ref=badge)
 
-Publish what your AI made (HTML, ZIP or PDF) to a live HTTPS link. Free plan, EU or US hosting.
+Publish what your AI made (HTML, ZIP or PDF) to a live HTTPS link. EU or US hosting.
 
 Official [Model Context Protocol](https://modelcontextprotocol.io) server for the [Hostsmith](https://hostsmith.net) hosting platform.
 
