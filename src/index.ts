@@ -462,7 +462,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         .boolean()
         .optional()
         .describe(
-          "`true` states that the user asked for this site to be deleted, and deletes it permanently. Omitted or false, nothing is deleted.",
+          "`true` states that the user has confirmed deleting this specific site, knowing the deletion is permanent. Omitted or false, nothing is deleted.",
         ),
       partition: partitionSchema
         .optional()
