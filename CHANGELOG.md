@@ -2,6 +2,19 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.6 - 2026-12-13
+#### Bug Fixes
+- point to hostsmith.net for the plan, not an upgrade - (1198220) - gp42-ops (GitHub)
+#### Documentation
+- say the plugin ZIP bytes depend on the Node version - (70108bf) - gp42-ops (GitHub)
+- drop plan wording from the listing descriptions - (64a9d01) - gp42-ops (GitHub)
+#### Continuous Integration
+- publish the ChatGPT plugin ZIP as a GitHub release - (bd89c53) - gp42-ops (GitHub)
+#### Miscellaneous Chores
+- add the ChatGPT directory plugin package - (bbc29fa) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.5 - 2026-12-13
 #### Bug Fixes
 - say confirm means the user confirmed deleting the site - (c980908) - gp42-ops (GitHub)
