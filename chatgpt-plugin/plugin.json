@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hostsmith",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Publish pages and sites that ChatGPT makes at a live HTTPS link with Hostsmith, update them at the same link, and host them in the EU or the US.",
   "author": {
     "name": "ops42 OÜ",
@@ -17,7 +17,7 @@
         "shortDescription": "Publish pages at a live link",
         "longDescription": "Hostsmith hosts static web pages and sites at a live HTTPS link. Ask ChatGPT to make a page, such as an invitation, a landing page, a class handout or a report, and Hostsmith publishes it at an address that stays the same when you update it.\n\nWhat you can do:\n- Publish a page or a small site that ChatGPT writes, made of HTML, CSS, JavaScript and other text files.\n- Update a site later: the new version replaces the old one at the same link.\n- Choose where each site is hosted, in the EU or in the US.\n- List your sites, check a site's status and address, and delete a site you no longer need, after you confirm.\n- Manage redirect rules on sites that use your own domain.\n\nWho it's for: people who make pages with AI and want to share them as a link, and the agencies and freelancers who build and look after sites for clients.\n\nHow it works: the first time you use it, you sign in to your Hostsmith account, or create one, and approve access. ChatGPT then creates sites and publishes files in that account. Every site is also listed in your Hostsmith dashboard at hostsmith.net.\n\nLimitations:\n- Hostsmith serves static files only. It doesn't run server code, such as PHP, Node.js or Python, or databases.\n- From ChatGPT, publish files that ChatGPT writes as text. Upload PDFs, images, videos and ZIP files in the Hostsmith dashboard at hostsmith.net.\n- The number of sites, the storage and the largest upload depend on your account. You set up custom domains, private sites and billing yourself, in the dashboard.\n- Hostsmith hosts what you publish, and you are responsible for it under the Hostsmith terms of service.",
         "developerName": "ops42 OÜ",
-        "category": "Productivity",
+        "category": "Developer Tools",
         "capabilities": [
           "Publish an HTML page or a small static site at a live HTTPS link",
           "Update a site and keep its link",
