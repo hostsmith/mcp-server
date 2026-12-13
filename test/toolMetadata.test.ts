@@ -45,7 +45,7 @@ const EXPECTED: Record<string, Hints> = {
   get_site: { readOnly: true, destructive: false, openWorld: false },
   list_redirects: { readOnly: true, destructive: false, openWorld: false },
   test_redirect: { readOnly: true, destructive: false, openWorld: false },
-  create_site: { readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  create_site: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
   delete_site: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
   deploy_files: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
   deploy_create_upload: { readOnly: false, destructive: true, idempotent: false, openWorld: false },

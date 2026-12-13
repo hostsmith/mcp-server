@@ -239,8 +239,10 @@ export function buildServer(): McpServer {
   // explicitly, and every tool that writes also sets idempotentHint, so
   // clients can choose their own approval prompts. The descriptions state
   // facts and effects; they don't tell the model how to deal with the user.
-  // - destructiveHint: true when a call deletes, replaces or overwrites what
-  //   a site serves. Adding something new (a site, a redirect rule) is false.
+  // - destructiveHint: true when a call creates, deletes, replaces or
+  //   overwrites a site or what it serves: Claude's connector review asks
+  //   for it on tools that modify or delete data. add_redirect only adds a
+  //   rule, so it is false.
   // - openWorldHint: true when a call changes what the public web gets at a
   //   site's address; false when it stays inside the user's account.
   // test/toolMetadata.test.ts checks both, and snapshots the descriptions.
@@ -429,7 +431,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           'Omit, or pass "site", for a site that serves deployed files. Pass "redirect" for a redirect host: it serves only redirect rules, needs a custom domain the organization owns, and doesn\'t count toward the plan\'s site limit (up to 50 per organization). Fixed at creation.',
         ),
     },
-    { title: "Create site", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    { title: "Create site", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     async ({ domain, subdomain, partition, kind }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -460,7 +462,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         .boolean()
         .optional()
         .describe(
-          "True deletes the site permanently. Omitted or false, nothing is deleted.",
+          "`true` states that the user asked for this site to be deleted, and deletes it permanently. Omitted or false, nothing is deleted.",
         ),
       partition: partitionSchema
         .optional()
