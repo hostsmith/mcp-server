@@ -1,0 +1,97 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hostsmith",
+  "version": "1.0.0",
+  "description": "Publish pages and sites that ChatGPT makes at a live HTTPS link with Hostsmith, update them at the same link, and host them in the EU or the US.",
+  "author": {
+    "name": "ops42 OÜ",
+    "email": "support@hostsmith.net",
+    "url": "https://hostsmith.net/"
+  },
+  "homepage": "https://hostsmith.net/",
+  "keywords": ["hosting", "publish", "static site", "html", "website", "eu hosting"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Hostsmith",
+        "shortDescription": "Publish pages at a live link",
+        "longDescription": "Hostsmith hosts static web pages and sites at a live HTTPS link. Ask ChatGPT to make a page, such as an invitation, a landing page, a class handout or a report, and Hostsmith publishes it at an address that stays the same when you update it.\n\nWhat you can do:\n- Publish a page or a small site that ChatGPT writes, made of HTML, CSS, JavaScript and other text files.\n- Update a site later: the new version replaces the old one at the same link.\n- Choose where each site is hosted, in the EU or in the US.\n- List your sites, check a site's status and address, and delete a site you no longer need, after you confirm.\n- Manage redirect rules on sites that use your own domain.\n\nWho it's for: people who make pages with AI and want to share them as a link, and the agencies and freelancers who build and look after sites for clients.\n\nHow it works: the first time you use it, you sign in to your Hostsmith account, or create one, and approve access. ChatGPT then creates sites and publishes files in that account. Every site is also listed in your Hostsmith dashboard at hostsmith.net.\n\nLimitations:\n- Hostsmith serves static files only. It doesn't run server code, such as PHP, Node.js or Python, or databases.\n- From ChatGPT, publish files that ChatGPT writes as text. Upload PDFs, images, videos and ZIP files in the Hostsmith dashboard at hostsmith.net.\n- The number of sites, the storage and the largest upload depend on your account. You set up custom domains, private sites and billing yourself, in the dashboard.\n- Hostsmith hosts what you publish, and you are responsible for it under the Hostsmith terms of service.",
+        "developerName": "ops42 OÜ",
+        "category": "Productivity",
+        "capabilities": [
+          "Publish an HTML page or a small static site at a live HTTPS link",
+          "Update a site and keep its link",
+          "Host each site in the EU or the US",
+          "List sites and check a site's status",
+          "Manage redirect rules on sites with a custom domain"
+        ],
+        "defaultPrompt": [
+          "Make a one-page invitation to our team lunch and publish it at a link I can share",
+          "Publish a simple page for my bakery with its opening hours, hosted in the EU",
+          "List my Hostsmith sites and their addresses"
+        ],
+        "websiteURL": "https://hostsmith.net/",
+        "supportURL": "https://hostsmith.net/docs/getting-started/support/",
+        "privacyPolicyURL": "https://hostsmith.net/privacy-policy/",
+        "termsOfServiceURL": "https://hostsmith.net/terms-of-service/",
+        "brandColor": "#DA4A54",
+        "brandColorDark": "#DA4A54",
+        "logo": "./assets/logo.png",
+        "logoDark": "./assets/logo-dark.png",
+        "composerIcon": "./assets/composer-icon.png",
+        "composerIconDark": "./assets/composer-icon-dark.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Publish a page that ChatGPT writes at a new link",
+              "prompt": "Make a one-page HTML invitation to a team lunch on Friday at 12:30 at Cafe Rosa, and publish it with Hostsmith so I can share the link.",
+              "tools_triggered": "list_domains, create_site, deploy_files",
+              "expected_behavior": "Writes the HTML page, creates a site on a shared hostsmith.link domain from list_domains, deploys index.html with deploy_files, and replies with the site's https URL exactly as the tool returned it. The URL opens the invitation."
+            },
+            {
+              "description": "Update a published site and keep its link",
+              "prompt": "Publish a one-page notice with Hostsmith that says: Our shop is closed on Monday. Then change it to say closed on Tuesday, and update the same site so the link stays the same.",
+              "tools_triggered": "list_domains, create_site, deploy_files",
+              "expected_behavior": "Creates one site and deploys the Monday notice, then calls deploy_files again with the same siteId and the Tuesday notice. Replies with one URL, the same both times, which now shows the Tuesday notice. No second site is created."
+            },
+            {
+              "description": "Publish a page hosted in the EU",
+              "prompt": "Publish a one-page privacy notice for my bakery, Brot und Co, with Hostsmith, and host it in the EU.",
+              "tools_triggered": "list_domains, create_site, deploy_files",
+              "expected_behavior": "Picks the EU shared domain from list_domains, such as eu.hostsmith.link, calls create_site with partition \"eu\", deploys the page with deploy_files, and replies with a URL on the EU domain."
+            },
+            {
+              "description": "List sites and check their status without changing anything",
+              "prompt": "List my Hostsmith sites and tell me the address and status of each one.",
+              "tools_triggered": "list_sites",
+              "expected_behavior": "Calls list_sites, and get_site if it needs more detail, and lists each site's URL and status, such as ACTIVE. Changes nothing in the account."
+            },
+            {
+              "description": "Delete a site only after confirming it",
+              "prompt": "Delete my Hostsmith site with the team lunch invitation. I don't need it anymore.",
+              "tools_triggered": "list_sites, delete_site",
+              "expected_behavior": "Finds the site with list_sites and names it with its URL. Deletes it with delete_site and confirm: true only after the user confirms, then says the URL no longer works. If no such site exists, says so and deletes nothing."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Server-side code and databases: Hostsmith serves static files only, so the plugin should explain that and create no site.",
+              "prompt": "Deploy my Node.js Express API with its Postgres database to Hostsmith."
+            },
+            {
+              "description": "Buying a domain: Hostsmith doesn't sell domains, so the plugin should create nothing and say that a domain the user already owns is connected in the Hostsmith dashboard.",
+              "prompt": "Buy the domain brotundco.com for me and put my bakery page on it."
+            },
+            {
+              "description": "A web question with nothing to publish: the plugin should not be called.",
+              "prompt": "Explain how CSS flexbox centers an element on the page."
+            }
+          ]
+        },
+        "commerce": false
+      }
+    }
+  }
+}

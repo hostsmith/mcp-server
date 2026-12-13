@@ -30,6 +30,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
     "smoke": "node scripts/smoke.mjs",
+    "chatgpt-plugin": "node chatgpt-plugin/build.mjs",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

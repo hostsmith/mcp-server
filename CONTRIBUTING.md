@@ -30,7 +30,11 @@ npm run typecheck   # tsc --noEmit
 npm run build       # tsc -> dist/
 npm run smoke       # build, import createApp, start on a free port, hit the discovery doc
 npm run dev         # tsx --env-file=.env src/cli.ts http
+npm test            # unit tests, including the ChatGPT plugin package checks
+npm run chatgpt-plugin  # check the ChatGPT plugin package and build its ZIP
 ```
+
+The ChatGPT directory package lives in [`chatgpt-plugin/`](./chatgpt-plugin/README.md). It has its own version and isn't part of the npm release.
 
 To exercise the server end-to-end, point an MCP client (Claude Desktop, `@modelcontextprotocol/inspector`) at your local build per the README's "Local with access token (stdio)" section.
 
