@@ -1,0 +1,128 @@
+name: ChatGPT plugin
+
+# Builds the ChatGPT directory package in chatgpt-plugin/ and publishes it as
+# a GitHub Release, tagged chatgpt-plugin-v<version> from plugin.json, with
+# the ZIP attached. Uploading the ZIP to OpenAI stays a manual step.
+#
+# - Pull request: checks the package, builds the ZIP (a workflow artifact),
+#   and fails if the ZIP's contents changed while plugin.json's version
+#   already has a release.
+# - Push to main: the same, then creates the release if that version has
+#   none. Unchanged contents, such as a README edit, release nothing.
+#
+# The plugin release is never marked latest, so the server's npm releases
+# (v* tags, release.yml) stay the repo's latest. cog ignores these tags,
+# since they don't start with its "v" prefix.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "chatgpt-plugin/**"
+      - ".github/workflows/chatgpt-plugin.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "chatgpt-plugin/**"
+      - ".github/workflows/chatgpt-plugin.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chatgpt-plugin-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.compare.outputs.version }}
+      tag: ${{ steps.compare.outputs.tag }}
+      publish: ${{ steps.compare.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Node's standard library only: no npm ci needed
+      - name: Check the package and build the ZIP
+        id: zip
+        run: |
+          VERSION=$(node -p "require('./chatgpt-plugin/plugin.json').version")
+          ZIP="hostsmith-chatgpt-plugin-${VERSION}.zip"
+          node chatgpt-plugin/build.mjs --out "out/${ZIP}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "zip=${ZIP}" >> "$GITHUB_OUTPUT"
+
+      # Compares the files inside the ZIPs, not the ZIP bytes, so a different
+      # zlib in a later Node can't count as a change.
+      - name: Compare with the released version
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.zip.outputs.version }}
+          ZIP: ${{ steps.zip.outputs.zip }}
+        run: |
+          TAG="chatgpt-plugin-v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "No release for ${VERSION} yet: it will be published from main."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir released
+          mkdir -p a b
+          unzip -q "released/${ZIP}" -d a
+          unzip -q "out/${ZIP}" -d b
+          if diff -r a b > /dev/null; then
+            echo "Version ${VERSION} is already released with the same contents: nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            diff -r a b || true
+            echo "::error file=chatgpt-plugin/plugin.json::The package changed, but version ${VERSION} is already released. Bump version in chatgpt-plugin/plugin.json."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-plugin
+          path: out/${{ steps.zip.outputs.zip }}
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    needs: [build]
+    if: >-
+      needs.build.outputs.publish == 'true'
+      && github.event_name != 'pull_request'
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chatgpt-plugin
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          {
+            printf 'The Hostsmith package for the ChatGPT plugin directory, version %s.\n\n' "$VERSION"
+            printf 'Upload `hostsmith-chatgpt-plugin-%s.zip` at platform.openai.com, under Plugins, to the Hostsmith plugin. ' "$VERSION"
+            printf 'See [chatgpt-plugin/README.md](https://github.com/%s/blob/%s/chatgpt-plugin/README.md).\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          } > notes.md
+          gh release create "$TAG" "hostsmith-chatgpt-plugin-${VERSION}.zip" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "ChatGPT plugin ${VERSION}" \
+            --notes-file notes.md \
+            --latest=false

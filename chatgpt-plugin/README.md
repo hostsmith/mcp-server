@@ -14,6 +14,15 @@ Options: `--check` only runs the checks, `--out <path>` writes the ZIP somewhere
 
 The checks also run in `npm test` (`test/chatgptPlugin.test.ts`), so CI fails if the package breaks a rule.
 
+## Releases
+
+The [ChatGPT plugin workflow](../.github/workflows/chatgpt-plugin.yml) builds the ZIP whenever a change touches this folder:
+
+- On a pull request, it checks the package and builds the ZIP. You can download the ZIP from the run's artifacts. The check fails if the ZIP's contents changed but `plugin.json`'s `version` already has a release.
+- On a push to `main`, it does the same, then publishes a GitHub Release tagged `chatgpt-plugin-v<version>` with the ZIP attached, if that version has no release yet. A change that leaves the ZIP's contents as they are, such as an edit to this README, publishes nothing.
+
+These releases are never marked as the repo's latest release, which stays the server's npm release. Uploading the ZIP to OpenAI is still a manual step: download it from the release and upload it in the dashboard.
+
 ## Files
 
 | File | In the ZIP | What it is |
@@ -62,6 +71,6 @@ The first upload is `1.0.0`. Once a version is published, bump `version` in `plu
 
 ## Changing it
 
-- New listing text, a new test case or a new icon: edit the files, run `npm run chatgpt-plugin`, and upload the new ZIP to the same plugin.
+- New listing text, a new test case or a new icon: edit the files, bump `version` once the current one is published, and run `npm run chatgpt-plugin`. After the merge, upload the ZIP from the new release to the same plugin.
 - Once a demo video exists, add its URL as `extensions["com.openai"].review.demo_recording_url`.
 - If the server gains or renames a tool, check that the test cases' `tools_triggered` still name real tools.

@@ -34,7 +34,7 @@ npm test            # unit tests, including the ChatGPT plugin package checks
 npm run chatgpt-plugin  # check the ChatGPT plugin package and build its ZIP
 ```
 
-The ChatGPT directory package lives in [`chatgpt-plugin/`](./chatgpt-plugin/README.md). It has its own version and isn't part of the npm release.
+The ChatGPT directory package lives in [`chatgpt-plugin/`](./chatgpt-plugin/README.md). It has its own version and isn't part of the npm release. A change to it publishes its own GitHub Release, `chatgpt-plugin-v<version>`, with the ZIP attached; see [its README](./chatgpt-plugin/README.md#releases).
 
 To exercise the server end-to-end, point an MCP client (Claude Desktop, `@modelcontextprotocol/inspector`) at your local build per the README's "Local with access token (stdio)" section.
 
