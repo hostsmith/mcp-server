@@ -8,7 +8,7 @@ This folder holds the package that lists Hostsmith in ChatGPT's plugin directory
 npm run chatgpt-plugin
 ```
 
-This runs `node chatgpt-plugin/build.mjs`. The script checks the package, then writes `chatgpt-plugin/dist/hostsmith-chatgpt-plugin-<version>.zip` (gitignored). The ZIP has `plugin.json`, `mcp.json` and `assets/` at its root. The same inputs always give the same bytes.
+This runs `node chatgpt-plugin/build.mjs`. The script checks the package, then writes `chatgpt-plugin/dist/hostsmith-chatgpt-plugin-<version>.zip` (gitignored). The ZIP has `plugin.json`, `mcp.json` and `assets/` at its root. The same inputs give the same bytes on the same Node version. Another Node version may compress differently, but the files inside are the same.
 
 Options: `--check` only runs the checks, `--out <path>` writes the ZIP somewhere else, and `--help` shows the usage. The script uses only Node's standard library.
 

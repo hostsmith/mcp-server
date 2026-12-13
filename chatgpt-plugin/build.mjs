@@ -35,7 +35,7 @@ const USAGE = `Usage:
 
 The ZIP lands in chatgpt-plugin/dist/ (gitignored) as
 hostsmith-chatgpt-plugin-<version>.zip, unless --out says otherwise. The
-same inputs always give the same bytes.`;
+same inputs give the same bytes on the same Node version.`;
 
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
