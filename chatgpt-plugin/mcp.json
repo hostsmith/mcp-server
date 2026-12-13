@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "hostsmith": {
+      "type": "streamable-http",
+      "url": "https://mcp.hostsmith.net/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://hostsmith.net/api/oauth/authorize",
+            "tokenUrl": "https://hostsmith.net/api/oauth/token",
+            "registrationUrl": "https://hostsmith.net/api/oauth/register",
+            "resource": "https://mcp.hostsmith.net",
+            "client": {
+              "mode": "dcr"
+            }
+          }
+        }
+      }
+    }
+  }
+}
