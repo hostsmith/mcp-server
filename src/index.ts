@@ -181,7 +181,7 @@ Account and sites:
 
 Partitions and limits:
 - Every plan, Free included, can create sites in both the "us" and the "eu" partition. Without partition, a site goes to the user's home partition; partition: "eu" keeps its data in the EU.
-- At the plan's site limit, creating a site fails with "Site limit reached for current plan". Deleting a site or upgrading the plan makes room.
+- At the plan's site limit, creating a site fails with "Site limit reached for current plan". Deleting a site makes room; the user manages the plan at hostsmith.net.
 
 Site references:
 - \`blog.example.com\` is subdomain \`blog\` on domain \`example.com\`, which must appear in list_domains.
