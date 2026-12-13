@@ -56,7 +56,7 @@
       "annotations": {
         "title": "Create site",
         "readOnlyHint": false,
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false
       },
@@ -152,7 +152,7 @@
           },
           "confirm": {
             "type": "boolean",
-            "description": "True deletes the site permanently. Omitted or false, nothing is deleted."
+            "description": "`true` states that the user asked for this site to be deleted, and deletes it permanently. Omitted or false, nothing is deleted."
           },
           "partition": {
             "type": "string",
