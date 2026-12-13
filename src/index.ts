@@ -173,43 +173,37 @@ function getToken(extra: { authInfo?: AuthInfo }): string {
 }
 
 export const SERVER_INSTRUCTIONS = `
-Hostsmith MCP server: publish, share, and host files or static sites.
+Hostsmith MCP server: publish files or static sites to live HTTPS URLs.
 
-Context bootstrap:
-- On first use in a session, call get_account and list_domains once to learn the user's account (orgId, orgName), the user's home partition under user.homePartition, plan limits, and available domains. Reuse them for the session; re-call only if the user asks or the data may have changed (e.g. a domain was just claimed).
-- list_sites changes with every create/delete: re-call it before acting on a site reference.
+Account and sites:
+- get_account returns the organization (orgId, orgName), the user's home partition (user.homePartition), plan limits and usage. list_domains returns the domains sites can use. Both rarely change within a session.
+- list_sites is the current list of sites, and changes with every create and delete. A site is identified by its full hostname (FQDN) and partition.
 
 Partitions and limits:
-- Every plan, Free included, can create sites in both the "us" and the "eu" partition. Pass partition: "eu" when the user signals EU residency or GDPR; otherwise omit partition and the site goes to the user's home partition. Ask if unsure.
-- When a plan's site limit is reached, creating a site returns the API error "Site limit reached for current plan". Surface it verbatim so the user knows they need to delete a site or upgrade.
+- Every plan, Free included, can create sites in both the "us" and the "eu" partition. Without partition, a site goes to the user's home partition; partition: "eu" keeps its data in the EU.
+- At the plan's site limit, creating a site fails with "Site limit reached for current plan". Deleting a site or upgrading the plan makes room.
+
+Site references:
+- \`blog.example.com\` is subdomain \`blog\` on domain \`example.com\`, which must appear in list_domains.
+- A bare name such as "my-blog" is a subdomain on a shared domain in the home partition.
+- The apex of a custom domain with \`enableApexDomain: true\` is served by its \`www\` site.
+- Subdomains are lowercase letters, digits and hyphens.
 
 Redirect hosts:
-- To forward a hostname with no content of its own, such as a retired domain or a campaign link, create a redirect host (create_site with kind: "redirect") and set its rules with set_redirects or add_redirect, rather than deploying a placeholder page.
+- A hostname with no content of its own, such as a retired domain or a campaign link, is forwarded by a redirect host: create_site with kind: "redirect", then rules from set_redirects or add_redirect.
 
 Deploying content:
-- Two paths, pick by file size and type:
-  - Use deploy_files for inline text/JSON/HTML you generated yourself, when total payload < ~1 MB. Bytes go through the MCP server, with a ~6 MB hard cap.
-  - Use deploy_create_upload + deploy_finalize for binaries (PDF, image, video, zip), files larger than ~1 MB, or any file you have available in your environment but not as inline text. The tools return per-part PUT URLs, on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3; bytes flow directly from your environment, never through the MCP server. Treat all hosts the same: one HTTP PUT per URL, capture each response's \`ETag\`.
-- If a deploy_create_upload PUT fails with a network/DNS/sandbox/proxy error, do NOT improvise around it:
-  1. **Ask the user to enable egress** for the URL's host (preferred): surface deploy_create_upload's allowlist-recovery instructions and wait for confirmation.
-  2. **If they decline or cannot**, present the presigned URL(s) verbatim for them to upload themselves, then call deploy_finalize after they confirm.
-  3. **Never** base64-embed, data-URI, or otherwise inline binary content into deployed files, and never fall back to deploy_files: it bloats pages, breaks caching, and hides the real problem.
-- Sandbox constraints are signals to ask the user, not puzzles to solve silently.
-- Read or generate the content client-side (in your own environment) - the MCP server has no access to the user's local filesystem.
-- The site must exist first; call create_site if no siteId is available.
+- A deploy needs an existing site (create_site).
+- deploy_files takes inline text, JSON or HTML under ~1 MB in total. The bytes pass through the MCP server, with a ~6 MB cap.
+- deploy_create_upload + deploy_finalize carry binaries (PDF, image, video, zip), files over ~1 MB, and any file that exists in the client's environment rather than as text. deploy_create_upload returns PUT URLs on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3: the bytes go straight from the client's environment, one HTTP PUT per URL, and each response's \`ETag\` goes to deploy_finalize.
+- The MCP server can't read the user's files: content is read or generated in the client's environment.
+- A PUT that fails with a network, DNS, sandbox or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. Allowing outbound HTTPS to that host fixes it (deploy_create_upload lists the settings for common clients), or the file can be PUT to the same URLs from another machine within an hour.
+- Binaries inlined as base64 or data URIs make pages larger and defeat caching, and deploy_files isn't built to carry them.
 
-Resolving the user's site reference:
-- Infer the intended FQDN from how the user described the site:
-  - A name that looks like an FQDN (e.g. \`blog.example.com\`) → split into subdomain + domain and validate against list_domains.
-  - A bare string that doesn't look like an FQDN (e.g. "my-blog") → assume it's a subdomain on a shared domain in the user's home partition.
-  - Phrases like "my company homepage" on a domain the user owns with \`enableApexDomain: true\` → apex/\`www\` site.
-  - When genuinely ambiguous, ask the user.
-- Then look up the FQDN in the latest list_sites result to see whether the site is new or existing, and validate it against list_domains. Subdomains are lowercase alphanumeric with hyphens.
-- Before any create/deploy/delete, show the user the full FQDN, partition, and whether the site is new or existing, and ask for confirmation.
-
-Destructive actions (require explicit user confirmation; never call speculatively):
-- delete_site is irreversible - the URL goes dark immediately and content cannot be recovered.
-- deploy_files and deploy_create_upload + deploy_finalize overwrite an existing site's content: if the resolved FQDN matches an existing site, confirm the overwrite first.
+Effects:
+- A deploy replaces the site's current content.
+- delete_site is permanent: the site's URL stops working and its content can't be recovered. It deletes only when called with confirm: true.
+- The list_ and get_ tools and test_redirect change nothing.
 `.trim();
 
 export function buildServer(): McpServer {
@@ -241,15 +235,25 @@ export function buildServer(): McpServer {
     });
   }) as typeof server.tool;
 
+  // Every tool sets readOnlyHint, destructiveHint and openWorldHint
+  // explicitly, and every tool that writes also sets idempotentHint, so
+  // clients can choose their own approval prompts. The descriptions state
+  // facts and effects; they don't tell the model how to deal with the user.
+  // - destructiveHint: true when a call deletes, replaces or overwrites what
+  //   a site serves. Adding something new (a site, a redirect rule) is false.
+  // - openWorldHint: true when a call changes what the public web gets at a
+  //   site's address; false when it stays inside the user's account.
+  // test/toolMetadata.test.ts checks both, and snapshots the descriptions.
+
   server.tool(
     "list_sites",
-    'List Hostsmith sites in the user\'s account. Returns each site\'s `siteId`, `subdomain`, `domain`, `kind` (`"redirect"` for a redirect host, which takes no deploys) and current status - feed `siteId` into `get_site`, `deploy_files`, `deploy_create_upload`, or `delete_site`. This is the source of truth for "does the user already have a site at FQDN X" - call it before any create/deploy/delete to resolve the user\'s site reference. By default queries all data partitions and merges the results; pass `partition: "us"` or `"eu"` to limit the query.',
+    'List Hostsmith sites in the user\'s account. Returns each site\'s `siteId`, `subdomain`, `domain`, `kind` (`"redirect"` for a redirect host, which takes no deploys) and current status - feed `siteId` into `get_site`, `deploy_files`, `deploy_create_upload`, or `delete_site`. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: "us"` or `"eu"` to limit the query.',
     {
       partition: partitionSchema
         .optional()
         .describe("Filter by data partition. Omit to query all partitions."),
     },
-    { title: "List sites", readOnlyHint: true },
+    { title: "List sites", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ partition }, extra) => {
       try {
         const token = getToken(extra);
@@ -292,7 +296,7 @@ export function buildServer(): McpServer {
           "Filter by domain type: true for shared only, false for custom only. Omit for both.",
         ),
     },
-    { title: "List domains", readOnlyHint: true },
+    { title: "List domains", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ partition, shared }, extra) => {
       try {
         const token = getToken(extra);
@@ -326,7 +330,7 @@ export function buildServer(): McpServer {
     "get_account",
     "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (max sites, max domains, storage, bandwidth), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
     {},
-    { title: "Get account", readOnlyHint: true },
+    { title: "Get account", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (_params, extra) => {
       try {
         const token = getToken(extra);
@@ -371,7 +375,7 @@ export function buildServer(): McpServer {
           "Data partition the site lives in (visible in list_sites output). Omit to use the user's home partition.",
         ),
     },
-    { title: "Get site", readOnlyHint: true },
+    { title: "Get site", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ siteId, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -390,18 +394,18 @@ export function buildServer(): McpServer {
 
   server.tool(
     "create_site",
-    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB (uploaded directly to S3). The site-resolution and confirmation flow is described in the global server instructions; the rules below are specific to this tool's parameters.
+    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB (uploaded directly to S3). How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
 
-\`domain\` MUST be one of the domains returned by \`list_domains\` for this user - never invent or assume one. The selected domain must be in \`active\` status; if it isn't, surface the problem to the user instead of attempting creation. \`partition\` passed to this tool MUST match the partition of the selected domain.
+\`domain\` is one of the domains \`list_domains\` returns for this user, in \`active\` status. A domain that isn't in that list, or isn't active, can't take a new site. \`partition\` must match the partition of the selected domain.
 
-Subdomain selection must respect the domain's capabilities from \`list_domains\`. To serve the bare apex, pass \`subdomain: "www"\` - only valid when the domain has \`enableApexDomain: true\` (typically custom domains the user owns). For any other subdomain, the domain must have \`enableSubdomains: true\`; shared hosting domains (e.g. \`*.hostsmith.link\`) and most custom domains have \`enableApexDomain: false\`, so a non-apex subdomain is required there. If the chosen domain doesn't support the kind of site the user asked for (apex vs subdomain), surface the conflict rather than silently picking something else.
+The subdomain depends on the domain's capabilities in \`list_domains\`. \`subdomain: "www"\` serves the bare apex, and works only on a domain with \`enableApexDomain: true\` (typically a custom domain the user owns). Any other subdomain needs \`enableSubdomains: true\`. Shared hosting domains (e.g. \`*.hostsmith.link\`) and most custom domains have \`enableApexDomain: false\`, so they take only non-apex subdomains. A domain that doesn't support the kind of site asked for (apex or subdomain) can't host it there, and another domain gives the site a different address.
 
 Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves only redirect rules, set afterwards with \`set_redirects\` or \`add_redirect\`, and takes no deploys. Its domain must be a custom domain the organization owns (\`shared: false\` in \`list_domains\`). On a domain with \`enableApexDomain: true\`, a redirect host at \`subdomain: "www"\` also forwards the bare apex, which first redirects to \`www\` and then follows the host's rules.`,
     {
       domain: z
         .string()
         .describe(
-          'Parent domain for the site, MUST be one returned by `list_domains` for this user. Examples: "us.hostsmith.link", "eu.hostsmith.link", or a custom domain the user owns. Do not invent domains.',
+          'Parent domain for the site: one that `list_domains` returns for this user, such as "us.hostsmith.link", "eu.hostsmith.link", or a custom domain the user owns.',
         ),
       subdomain: z
         .string()
@@ -425,7 +429,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           'Omit, or pass "site", for a site that serves deployed files. Pass "redirect" for a redirect host: it serves only redirect rules, needs a custom domain the organization owns, and doesn\'t count toward the plan\'s site limit (up to 50 per organization). Fixed at creation.',
         ),
     },
-    { title: "Create site", destructiveHint: true },
+    { title: "Create site", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     async ({ domain, subdomain, partition, kind }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -447,7 +451,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "delete_site",
-    "Permanently delete a Hostsmith site and all of its deployed files. **Destructive - only call after explicit user confirmation.** The site URL becomes unreachable immediately and the content cannot be recovered. The user must pass `confirm: true` for the deletion to proceed; otherwise the call returns an error explaining the safeguard.",
+    "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working at once and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
     {
       siteId: z
         .string()
@@ -456,7 +460,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         .boolean()
         .optional()
         .describe(
-          "Set to true only after the user has explicitly confirmed they want to permanently delete this site. Required safeguard - never pass true speculatively.",
+          "True deletes the site permanently. Omitted or false, nothing is deleted.",
         ),
       partition: partitionSchema
         .optional()
@@ -464,14 +468,14 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Delete site", destructiveHint: true },
+    { title: "Delete site", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async ({ siteId, confirm, partition }, extra) => {
       if (!confirm) {
         return {
           content: [
             {
               type: "text",
-              text: `Refusing to delete site ${siteId}: confirmation required. Confirm with the user that they want to permanently delete this site and its content, then call again with confirm: true.`,
+              text: `Site ${siteId} was not deleted: confirmation required. delete_site deletes only with confirm: true, and the deletion is permanent: the site's URL stops working and its content can't be recovered.`,
             },
           ],
           isError: true,
@@ -501,7 +505,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_files",
-    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; call `get_site` afterwards if you need the public URL to share. The site must already exist - call `create_site` first if you do not have a `siteId`. Deploying to a site that already has content overwrites it - confirm overwrite with the user first. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`: change its rules with the redirect tools instead.\n\n**Anti-pattern:** do not use this tool to ship binaries (images, PDFs, video, fonts, zips) by base64-embedding or data-URI inlining them into HTML/CSS/JSON. Binaries belong on `deploy_create_upload`. If that path is blocked by sandbox/network, escalate to the user (ask them to enable egress, or offer manual upload of the presigned URL) - never reach for this tool as a workaround. Inlining bloats pages, breaks browser caching, and reships the bytes on every deploy.",
+    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the public URL. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` lists the network settings that fix it.",
     {
       siteId: z
         .string()
@@ -528,7 +532,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Deploy files (inline)", destructiveHint: true },
+    { title: "Deploy files (inline)", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     async ({ siteId, files, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -560,15 +564,14 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
 **Bundle into a zip first when:** the upload contains more than 3 files OR any file is larger than ~1 MB. The fileWorker auto-extracts a single-zip upload after promotion, so subdirectories are preserved end-to-end and you avoid one PUT round-trip per file. Skip zipping only for the trivial single-small-file case (e.g. one HTML).
 
-  Bash bundle-and-deploy template (the agent should adapt fileNames and the cleanup prompt):
+  Bash bundle-and-deploy template (adapt the file names):
     TMP=$(mktemp -d)
     zip -r "$TMP/site.zip" index.html styles.css img/   # add every file/dir to deploy
     SIZE=$(stat -c%s "$TMP/site.zip" 2>/dev/null || stat -f%z "$TMP/site.zip")
     # 1. call deploy_create_upload with { siteId, files: [{ fileName: "site.zip", fileSize: $SIZE }] }
     # 2. PUT $TMP/site.zip to the returned URL(s) per the protocol below, capturing ETag
     # 3. call deploy_finalize with { siteId, versionId, completions: [...] }
-    # 4. ASK THE USER: "Deploy succeeded. Remove temp folder $TMP? [y/N]"
-    #    Only run \`rm -rf "$TMP"\` after explicit confirmation; otherwise leave it for them to inspect.
+    # 4. $TMP holds only the zip, which the live site no longer needs after step 3
 
 Three-step protocol:
 1. Call this tool with \`{ siteId, files: [{ fileName, fileSize }] }\`. Receive \`{ versionId, files: { [fileName]: { uploadId, key, partUploadUrls: [{ part, url }], partSize, expiresAt } } }\`.
@@ -602,41 +605,31 @@ Three-step protocol:
          parts = list(ex.map(upload_part, info["partUploadUrls"]))
 3. Call \`deploy_finalize\` with \`{ siteId, versionId, completions: [{ uploadId, key, parts: [{ ETag, PartNumber }] }] }\` for every multi-part file. Single-part uploads (\`uploadId\` is empty in the start response) need no completion entry.
 
-The site must already exist - call \`create_site\` first if you do not have a \`siteId\`. Deploying overwrites existing content; confirm overwrite with the user first.
+The site must already exist: \`create_site\` makes one and returns its \`siteId\`. Finalizing the deploy replaces the site's current content with the uploaded files.
 
-**Anti-patterns - never do these to bypass a blocked or unavailable upload path:**
-- Do NOT base64-embed, data-URI, or otherwise inline binary content (images, PDFs, video, fonts, zips) into HTML/CSS/JSON or any other deployed file. Inlining bloats the page, breaks browser caching, reships the bytes on every redeploy, and hides the real environment problem from the user.
-- Do NOT fall back to \`deploy_files\` for a binary that was meant for \`deploy_create_upload\` - the payload exceeds \`deploy_files\`' cap and the workaround is itself an anti-pattern.
-- Do NOT silently downscale, recompress, or otherwise mutate the user's file to fit a smaller path - ask first.
-When the upload path is unavailable, surface it to the user using the escalation order below.
+This path carries the files as they are. Inlining a binary as base64 or a data URI into HTML/CSS/JSON makes the page larger, defeats browser caching and re-sends the bytes on every redeploy. \`deploy_files\` can't carry a binary meant for this tool: it is capped at ~6 MB and takes text. Downscaling or recompressing a file changes the user's content.
 
-**Recovery escalation order** when a PUT fails with a network/DNS error (connection refused, name resolution failure, timeout, sandbox-denied, proxy 403/407) OR your host environment has no HTTP-PUT capability at all (no bash/curl, no Python \`requests\`, no \`fetch\`). **Do NOT retry blindly** - a sandbox denial does not resolve on its own.
+**When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python \`requests\` or \`fetch\`). Two things fix it:
+1. Outbound HTTPS to the URL's host, allowed in the client's sandbox settings (below). The setting also covers later uploads.
+2. The PUT run from another machine: a presigned URL works from any HTTP client, such as \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. \`deploy_finalize\` then needs the ETag of each part of a multi-part file from those responses.
 
-1. **Ask the user to enable egress (preferred fix).** This is the cheapest option and unblocks all future uploads. Surface the exact sandbox configuration below and wait for the user to confirm before retrying. Most users can flip this setting in seconds; do not skip to step 2 without asking.
-2. **If the user declines, cannot change the sandbox, or has no HTTP-PUT capability in-environment**, present the failing presigned URL(s) verbatim and ask them to upload the file themselves (curl one-liner, browser, or any HTTP client they have). Provide a copy-pasteable command. Call \`deploy_finalize\` only after the user confirms each PUT returned 200 with an ETag (they will need to share the ETags back for multi-part uploads).
-3. **Never** route around the failure by base64-inlining the file into another deploy, recompressing, or falling back to \`deploy_files\`. See anti-patterns above.
+Sandbox settings for outbound HTTPS to the upload host (\`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\`, or the S3 host in the failing URL):
+  - **Cursor** (signs: cwd contains \`.cursor/\`, or \`CURSOR_*\` env vars) - \`~/.cursor/sandbox.json\` (user scope) or \`<repo>/.cursor/sandbox.json\` (repo scope), then reload Cursor:
+    \`\`\`json
+    { "networkPolicy": { "allow": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } }
+    \`\`\`
+  - **Claude Code** (signs: \`CLAUDE_CODE_*\` env vars, or \`~/.claude/\` settings) - \`~/.claude/settings.json\`. A matching host in \`deniedDomains\` wins over the allow list:
+    \`\`\`json
+    { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } } }
+    \`\`\`
+  - **Codex CLI** (signs: \`~/.codex/\` settings, \`CODEX_*\` env vars) - \`~/.codex/config.toml\`. Codex has no per-host allowlist at this layer, so this turns on network access for workspace-write mode; the upload token in the URL bounds the risk:
+    \`\`\`toml
+    [sandbox_workspace_write]
+    network_access = true
+    \`\`\`
+  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to those hosts. Behind a corporate HTTP proxy, \`CONNECT\` to them must be permitted, or \`NO_PROXY\` set for direct routing.
 
-Egress allowlist instructions for step 1:
-  1. Read the failing URL's hostname. It will be either \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\`, or an S3 endpoint (copy verbatim from the failing URL).
-  2. Infer the sandbox and give the user the exact configuration snippet:
-     - **Cursor** (signal: cwd contains \`.cursor/\`, or \`CURSOR_*\` env vars) - edit \`~/.cursor/sandbox.json\` (user scope) or \`<repo>/.cursor/sandbox.json\` (repo scope):
-       \`\`\`json
-       { "networkPolicy": { "allow": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } }
-       \`\`\`
-       Reload Cursor.
-     - **Claude Code** (signal: \`CLAUDE_CODE_*\` env vars, or \`~/.claude/\` settings present) - edit \`~/.claude/settings.json\`:
-       \`\`\`json
-       { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } } }
-       \`\`\`
-       If \`deniedDomains\` lists a matching host, remove it first - deny takes precedence.
-     - **Codex CLI** (signal: \`~/.codex/\` settings, \`CODEX_*\` env vars) - edit \`~/.codex/config.toml\`:
-       \`\`\`toml
-       [sandbox_workspace_write]
-       network_access = true
-       \`\`\`
-       Codex has no per-host allowlist at this layer - this enables network for workspace-write mode globally. Risk is bounded by the upload token in the URL.
-     - **Unknown sandbox** - tell the user: allow outbound HTTPS (port 443) to \`us.api.hostsmith.net\` and \`eu.api.hostsmith.net\` (and the failing S3 host if the URL points at S3) in whatever firewall/proxy they control. If a corporate HTTP proxy is in play, ensure \`CONNECT\` to those hostnames is permitted, or set \`NO_PROXY\` for direct routing.
-  3. After the user confirms the change, retry the failed PUT. Tokens in the URL (\`ut=...\` for partition-host URLs, \`X-Amz-Signature\` for S3 URLs) remain valid for 1 hour from issuance, so re-running the same URL within that window works without re-calling \`deploy_create_upload\`.`,
+The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on S3 URLs) stays valid for 1 hour, so the same URL works again after the change without a new \`deploy_create_upload\`.`,
     {
       siteId: z
         .string()
@@ -665,7 +658,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Start S3 upload", destructiveHint: true },
+    { title: "Start S3 upload", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     async ({ siteId, files, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -713,7 +706,7 @@ Egress allowlist instructions for step 1:
 
   server.tool(
     "deploy_finalize",
-    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding presigned URLs alone does not let an unrelated caller finalize.",
+    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding presigned URLs alone does not let an unrelated caller finalize.",
     {
       siteId: z
         .string()
@@ -768,7 +761,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Finalize deploy", destructiveHint: true },
+    { title: "Finalize deploy", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     async ({ siteId, versionId, completions, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -822,7 +815,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "List redirects", readOnlyHint: true },
+    { title: "List redirects", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ siteId, offset, limit, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -841,7 +834,7 @@ Egress allowlist instructions for step 1:
 
   server.tool(
     "set_redirects",
-    "Replace all of a site's user redirect rules in one call, all or nothing: pass either `rules` or `text` in the `_redirects` format, one `from to [status]` per line. Use this, or `edit_redirects`, for bulk work, such as moving a list of redirects from another host, rather than many `add_redirect` calls. Rules are checked in the order given, before the live deploy's file rules, and the status defaults to 301. A rule sent with the `id` of an existing rule keeps it. Pass the `version` from `list_redirects` to refuse the change if the rules changed since: the error is `StaleVersion`, with the latest version, so read the rules again and reapply the change. One invalid rule refuses the call with `InvalidRules`, listing each error by the rule's `index` or the text's `line`. The file rules don't change. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes. Rules left out are deleted, and an empty list deletes them all: confirm with the user before dropping rules.",
+    "Replace all of a site's user redirect rules in one call, all or nothing: pass either `rules` or `text` in the `_redirects` format, one `from to [status]` per line. Use this, or `edit_redirects`, for bulk work, such as moving a list of redirects from another host, rather than many `add_redirect` calls. Rules are checked in the order given, before the live deploy's file rules, and the status defaults to 301. A rule sent with the `id` of an existing rule keeps it. Pass the `version` from `list_redirects` to refuse the change if the rules changed since: the error is `StaleVersion`, with the latest version, so read the rules again and reapply the change. One invalid rule refuses the call with `InvalidRules`, listing each error by the rule's `index` or the text's `line`. The file rules don't change. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes. Rules left out are deleted, and an empty list deletes them all.",
     {
       siteId: z
         .string()
@@ -878,7 +871,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Replace redirects", destructiveHint: true, idempotentHint: true },
+    { title: "Replace redirects", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async ({ siteId, rules, text, version, partition }, extra) => {
       if ((rules === undefined) === (text === undefined)) {
         return {
@@ -957,7 +950,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Edit redirects", destructiveHint: true },
+    { title: "Edit redirects", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     async ({ siteId, operations, version, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -994,7 +987,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Add redirect", destructiveHint: false },
+    { title: "Add redirect", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async ({ siteId, from, to, status, position, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -1027,7 +1020,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Delete redirect", destructiveHint: true },
+    { title: "Delete redirect", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async ({ siteId, ruleId, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -1046,7 +1039,7 @@ Egress allowlist instructions for step 1:
 
   server.tool(
     "switch_file_redirects",
-    "Switch the live deploy's `_redirects` rules off, or back on, without a deploy, for example when a deployed file sends visitors to the wrong place. User rules keep applying either way. The switch lasts until it is turned back on or the next deploy goes live. Visitors get the change within about 5 minutes. Answers `NoFileRules` when the live deploy has no `_redirects`. Confirm with the user before switching the file rules off.",
+    "Switch the live deploy's `_redirects` rules off, or back on, without a deploy, for example when a deployed file sends visitors to the wrong place. User rules keep applying either way. The switch lasts until it is turned back on or the next deploy goes live. Visitors get the change within about 5 minutes. Answers `NoFileRules` when the live deploy has no `_redirects`. Switched off, none of the file's rules redirect visitors.",
     {
       siteId: z
         .string()
@@ -1060,7 +1053,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Switch file redirects", destructiveHint: true, idempotentHint: true },
+    { title: "Switch file redirects", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async ({ siteId, enabled, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -1106,7 +1099,7 @@ Egress allowlist instructions for step 1:
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Test redirect", readOnlyHint: true },
+    { title: "Test redirect", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async ({ siteId, path, draftRules, draftText, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);

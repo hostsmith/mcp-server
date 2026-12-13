@@ -1,0 +1,144 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { buildServer, SERVER_INSTRUCTIONS } from "../src/index.js";
+
+// What clients read before calling a tool: the server instructions, each
+// tool's description and parameter descriptions, and its annotations.
+// The text states facts and effects. Approval prompts come from the client,
+// guided by the annotations, so the text never tells the model to get the
+// user's confirmation.
+//
+// The descriptions are snapshotted in test/snapshots/tools.json. After an
+// intended change, rewrite it with: UPDATE_SNAPSHOTS=1 npm test
+
+const SNAPSHOT = new URL("./snapshots/tools.json", import.meta.url);
+
+let client: Client;
+let tools: Tool[];
+let instructions: string | undefined;
+
+before(async () => {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await buildServer().connect(serverTransport);
+  client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(clientTransport);
+  tools = (await client.listTools()).tools;
+  instructions = client.getInstructions();
+});
+
+after(async () => {
+  await client.close();
+});
+
+type Hints = { readOnly: boolean; destructive: boolean; idempotent?: boolean; openWorld: boolean };
+
+// readOnly tools leave idempotent unset: the MCP spec gives it meaning only
+// for tools that write.
+const EXPECTED: Record<string, Hints> = {
+  list_sites: { readOnly: true, destructive: false, openWorld: false },
+  list_domains: { readOnly: true, destructive: false, openWorld: false },
+  get_account: { readOnly: true, destructive: false, openWorld: false },
+  get_site: { readOnly: true, destructive: false, openWorld: false },
+  list_redirects: { readOnly: true, destructive: false, openWorld: false },
+  test_redirect: { readOnly: true, destructive: false, openWorld: false },
+  create_site: { readOnly: false, destructive: false, idempotent: false, openWorld: false },
+  delete_site: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
+  deploy_files: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
+  deploy_create_upload: { readOnly: false, destructive: true, idempotent: false, openWorld: false },
+  deploy_finalize: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
+  set_redirects: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
+  edit_redirects: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
+  add_redirect: { readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  delete_redirect: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
+  switch_file_redirects: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
+};
+
+test("every tool has a title and the expected annotations, all set explicitly", () => {
+  assert.deepEqual(tools.map((t) => t.name).sort(), Object.keys(EXPECTED).sort());
+  for (const tool of tools) {
+    const a = tool.annotations ?? {};
+    const want = EXPECTED[tool.name];
+    assert.ok(typeof a.title === "string" && a.title.length > 0, `${tool.name}: title`);
+    assert.deepEqual(
+      {
+        readOnly: a.readOnlyHint,
+        destructive: a.destructiveHint,
+        ...(a.idempotentHint !== undefined && { idempotent: a.idempotentHint }),
+        openWorld: a.openWorldHint,
+      },
+      want,
+      tool.name,
+    );
+  }
+});
+
+test("delete_site still refuses without confirm: true", async () => {
+  const result = await client.callTool({ name: "delete_site", arguments: { siteId: "s1" } });
+  assert.equal(result.isError, true);
+  const [item] = result.content as Array<{ text: string }>;
+  assert.match(item.text, /^Site s1 was not deleted: confirmation required\./);
+});
+
+// Every piece of text a client shows the model, labelled by where it is
+function texts(): Array<[string, string]> {
+  const out: Array<[string, string]> = [["server instructions", instructions ?? ""]];
+  const walk = (where: string, schema: unknown) => {
+    if (!schema || typeof schema !== "object") return;
+    for (const [key, value] of Object.entries(schema)) {
+      if (key === "description" && typeof value === "string") out.push([where, value]);
+      else walk(`${where}.${key}`, value);
+    }
+  };
+  for (const tool of tools) {
+    out.push([tool.name, tool.description ?? ""]);
+    walk(`${tool.name}.inputSchema`, tool.inputSchema);
+  }
+  return out;
+}
+
+const IMPERATIVES = [
+  /\bask (the |a )?user\b/i,
+  /\bask (them|first)\b/i,
+  /\bask(ing)? for (explicit )?confirmation\b/i,
+  /\bconfirm\w*( \w+){0,3} with the user\b/i,
+  /\bwith the user first\b/i,
+  /\buser('s)? (explicit )?confirmation\b/i,
+  /\bexplicit (user )?confirmation\b/i,
+  /\bafter (the user|they) confirms?\b/i,
+  /\bwait for (the user|confirmation)\b/i,
+  /\bescalate to the user\b/i,
+  /\bsurface (it|the \w+) to the user\b/i,
+  /\bdo not improvise\b/i,
+  /\bspeculatively\b/i,
+  /\bnever (call|pass)\b/i,
+];
+
+test("no text tells the model how to deal with the user", () => {
+  const found = texts().flatMap(([where, text]) =>
+    IMPERATIVES.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
+test("the server instructions stay under 4,000 characters", () => {
+  assert.equal(instructions, SERVER_INSTRUCTIONS);
+  assert.ok(SERVER_INSTRUCTIONS.length < 4000, `${SERVER_INSTRUCTIONS.length} characters`);
+});
+
+test("descriptions and annotations match the snapshot", () => {
+  const current = {
+    instructions,
+    tools: Object.fromEntries(
+      [...tools]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((t) => [t.name, { annotations: t.annotations, description: t.description, inputSchema: t.inputSchema }]),
+    ),
+  };
+  const serialized = `${JSON.stringify(current, null, 2)}\n`;
+  if (process.env.UPDATE_SNAPSHOTS) writeFileSync(SNAPSHOT, serialized);
+  assert.equal(serialized, readFileSync(SNAPSHOT, "utf-8"), "snapshot differs: run UPDATE_SNAPSHOTS=1 npm test after an intended change");
+});

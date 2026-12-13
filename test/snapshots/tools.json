@@ -1,0 +1,829 @@
+{
+  "instructions": "Hostsmith MCP server: publish files or static sites to live HTTPS URLs.\n\nAccount and sites:\n- get_account returns the organization (orgId, orgName), the user's home partition (user.homePartition), plan limits and usage. list_domains returns the domains sites can use. Both rarely change within a session.\n- list_sites is the current list of sites, and changes with every create and delete. A site is identified by its full hostname (FQDN) and partition.\n\nPartitions and limits:\n- Every plan, Free included, can create sites in both the \"us\" and the \"eu\" partition. Without partition, a site goes to the user's home partition; partition: \"eu\" keeps its data in the EU.\n- At the plan's site limit, creating a site fails with \"Site limit reached for current plan\". Deleting a site or upgrading the plan makes room.\n\nSite references:\n- `blog.example.com` is subdomain `blog` on domain `example.com`, which must appear in list_domains.\n- A bare name such as \"my-blog\" is a subdomain on a shared domain in the home partition.\n- The apex of a custom domain with `enableApexDomain: true` is served by its `www` site.\n- Subdomains are lowercase letters, digits and hyphens.\n\nRedirect hosts:\n- A hostname with no content of its own, such as a retired domain or a campaign link, is forwarded by a redirect host: create_site with kind: \"redirect\", then rules from set_redirects or add_redirect.\n\nDeploying content:\n- A deploy needs an existing site (create_site).\n- deploy_files takes inline text, JSON or HTML under ~1 MB in total. The bytes pass through the MCP server, with a ~6 MB cap.\n- deploy_create_upload + deploy_finalize carry binaries (PDF, image, video, zip), files over ~1 MB, and any file that exists in the client's environment rather than as text. deploy_create_upload returns PUT URLs on `us.api.hostsmith.net`, `eu.api.hostsmith.net` or S3: the bytes go straight from the client's environment, one HTTP PUT per URL, and each response's `ETag` goes to deploy_finalize.\n- The MCP server can't read the user's files: content is read or generated in the client's environment.\n- A PUT that fails with a network, DNS, sandbox or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. Allowing outbound HTTPS to that host fixes it (deploy_create_upload lists the settings for common clients), or the file can be PUT to the same URLs from another machine within an hour.\n- Binaries inlined as base64 or data URIs make pages larger and defeat caching, and deploy_files isn't built to carry them.\n\nEffects:\n- A deploy replaces the site's current content.\n- delete_site is permanent: the site's URL stops working and its content can't be recovered. It deletes only when called with confirm: true.\n- The list_ and get_ tools and test_redirect change nothing.",
+  "tools": {
+    "add_redirect": {
+      "annotations": {
+        "title": "Add redirect",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "description": "Add one user redirect rule to a site, such as forwarding a moved page to its new path. User rules are checked before the live deploy's `_redirects`, in list order: the rule goes at the end of the user rules, or at `position`. The status defaults to 301, a permanent move. It is added to the latest list, without a version. Returns the rule with its `id`, and the new version. Visitors get it within about 5 minutes; check it with `test_redirect`. Each call is a separate save, so for more than a few rules use `set_redirects` or `edit_redirects`. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "from": {
+            "type": "string",
+            "description": "Source path: exact (`/old-page`), with `:name` placeholders (`/blog/:year/:slug`), or ending in `/*` (`/docs/*`). No query string."
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination: a path starting with `/`, or an http(s) URL. `:splat` fills in what `*` matched, and `:name` a placeholder's value. The request's query string is carried over."
+          },
+          "status": {
+            "type": "integer",
+            "description": "301, 302, 303, 307 or 308. Defaults to 301, a permanent move. Use 302 or 307 for a temporary one."
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where to add the rule among the user rules, from 0. Defaults to the end."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "from",
+          "to"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "create_site": {
+      "annotations": {
+        "title": "Create site",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "description": "Create a new Hostsmith site and return its `siteId`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: `deploy_files` for small inline text, or `deploy_create_upload` + `deploy_finalize` for binaries or files over ~1 MB (uploaded directly to S3). How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.\n\n`domain` is one of the domains `list_domains` returns for this user, in `active` status. A domain that isn't in that list, or isn't active, can't take a new site. `partition` must match the partition of the selected domain.\n\nThe subdomain depends on the domain's capabilities in `list_domains`. `subdomain: \"www\"` serves the bare apex, and works only on a domain with `enableApexDomain: true` (typically a custom domain the user owns). Any other subdomain needs `enableSubdomains: true`. Shared hosting domains (e.g. `*.hostsmith.link`) and most custom domains have `enableApexDomain: false`, so they take only non-apex subdomains. A domain that doesn't support the kind of site asked for (apex or subdomain) can't host it there, and another domain gives the site a different address.\n\nPass `kind: \"redirect\"` to create a redirect host instead of a site: it serves only redirect rules, set afterwards with `set_redirects` or `add_redirect`, and takes no deploys. Its domain must be a custom domain the organization owns (`shared: false` in `list_domains`). On a domain with `enableApexDomain: true`, a redirect host at `subdomain: \"www\"` also forwards the bare apex, which first redirects to `www` and then follows the host's rules.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Parent domain for the site: one that `list_domains` returns for this user, such as \"us.hostsmith.link\", \"eu.hostsmith.link\", or a custom domain the user owns."
+          },
+          "subdomain": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$",
+            "description": "Subdomain prefix; auto-generated if omitted. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: \"www\"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition for the new site. Must match the partition of the selected domain."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "site",
+              "redirect"
+            ],
+            "description": "Omit, or pass \"site\", for a site that serves deployed files. Pass \"redirect\" for a redirect host: it serves only redirect rules, needs a custom domain the organization owns, and doesn't count toward the plan's site limit (up to 50 per organization). Fixed at creation."
+          }
+        },
+        "required": [
+          "domain"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "delete_redirect": {
+      "annotations": {
+        "title": "Delete redirect",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "description": "Delete one user redirect rule by its `id`, from `list_redirects`. File rules can't be deleted this way: naming a file rule's line answers `FileRule` with the line. Change the deploy's `_redirects` instead, or switch the file rules off with `switch_file_redirects`. To delete several rules, use `edit_redirects` or `set_redirects`. Visitors stop being redirected within about 5 minutes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "ruleId": {
+            "type": "string",
+            "description": "The user rule's id, starting with `r_`."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "ruleId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "delete_site": {
+      "annotations": {
+        "title": "Delete site",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "description": "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working at once and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID to delete (from `list_sites` or `get_site`)."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "True deletes the site permanently. Omitted or false, nothing is deleted."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "deploy_create_upload": {
+      "annotations": {
+        "title": "Start S3 upload",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "description": "Start a direct-to-S3 upload for binary or large files. Use this instead of `deploy_files` for binaries (PDF, image, video, zip) or any file > ~1 MB. The MCP server has no access to the user's filesystem and `deploy_files` ships content inline through Lambda (capped at ~6 MB JSON-RPC payloads); this tool returns presigned S3 PUT URLs so the file bytes flow directly from your environment to S3, never through the MCP server. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`.\n\n**Bundle into a zip first when:** the upload contains more than 3 files OR any file is larger than ~1 MB. The fileWorker auto-extracts a single-zip upload after promotion, so subdirectories are preserved end-to-end and you avoid one PUT round-trip per file. Skip zipping only for the trivial single-small-file case (e.g. one HTML).\n\n  Bash bundle-and-deploy template (adapt the file names):\n    TMP=$(mktemp -d)\n    zip -r \"$TMP/site.zip\" index.html styles.css img/   # add every file/dir to deploy\n    SIZE=$(stat -c%s \"$TMP/site.zip\" 2>/dev/null || stat -f%z \"$TMP/site.zip\")\n    # 1. call deploy_create_upload with { siteId, files: [{ fileName: \"site.zip\", fileSize: $SIZE }] }\n    # 2. PUT $TMP/site.zip to the returned URL(s) per the protocol below, capturing ETag\n    # 3. call deploy_finalize with { siteId, versionId, completions: [...] }\n    # 4. $TMP holds only the zip, which the live site no longer needs after step 3\n\nThree-step protocol:\n1. Call this tool with `{ siteId, files: [{ fileName, fileSize }] }`. Receive `{ versionId, files: { [fileName]: { uploadId, key, partUploadUrls: [{ part, url }], partSize, expiresAt } } }`.\n2. For each file, slice the bytes into chunks of `partSize` and PUT each chunk to its `partUploadUrls[i].url`. **Capture the `ETag` response header from every PUT** - you will need it for finalize.\n\n   Single-part (small file, one URL): `curl -D - -X PUT --data-binary @file.pdf \"$URL\"`, then grep the response headers for `ETag`.\n\n   Multi-part with `dd` (no temp files; reads each chunk in place):\n     count=$(jq \".files[\\\"large.zip\\\"].partUploadUrls | length\" envelope.json)\n     for i in $(seq 0 $((count-1))); do\n       url=$(jq -r \".files[\\\"large.zip\\\"].partUploadUrls[$i].url\" envelope.json)\n       etag=$(dd if=large.zip bs=5M skip=$i count=1 status=none \\\n                | curl -sS -D - -X PUT --data-binary @- \"$url\" \\\n                | awk -F': ' 'tolower($1)==\"etag\"{print $2}' | tr -d '\\r')\n       echo \"{ \\\"PartNumber\\\": $((i+1)), \\\"ETag\\\": $etag }\" >> parts.json\n     done\n\n   Multi-part in Python - **prefer this over dd for files > ~50 MB** (parallel PUTs, no temp files, cleaner error handling):\n     import json, requests\n     from concurrent.futures import ThreadPoolExecutor\n     env = json.load(open(\"envelope.json\"))\n     info = env[\"files\"][\"large.zip\"]\n     part_size = info[\"partSize\"]\n     def upload_part(p):\n         with open(\"large.zip\", \"rb\") as f:   # own handle per thread\n             f.seek((p[\"part\"] - 1) * part_size)\n             r = requests.put(p[\"url\"], data=f.read(part_size))\n             r.raise_for_status()\n             return {\"PartNumber\": p[\"part\"], \"ETag\": r.headers[\"ETag\"]}\n     with ThreadPoolExecutor(max_workers=5) as ex:   # cap concurrency at 5\n         parts = list(ex.map(upload_part, info[\"partUploadUrls\"]))\n3. Call `deploy_finalize` with `{ siteId, versionId, completions: [{ uploadId, key, parts: [{ ETag, PartNumber }] }] }` for every multi-part file. Single-part uploads (`uploadId` is empty in the start response) need no completion entry.\n\nThe site must already exist: `create_site` makes one and returns its `siteId`. Finalizing the deploy replaces the site's current content with the uploaded files.\n\nThis path carries the files as they are. Inlining a binary as base64 or a data URI into HTML/CSS/JSON makes the page larger, defeats browser caching and re-sends the bytes on every redeploy. `deploy_files` can't carry a binary meant for this tool: it is capped at ~6 MB and takes text. Downscaling or recompressing a file changes the user's content.\n\n**When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python `requests` or `fetch`). Two things fix it:\n1. Outbound HTTPS to the URL's host, allowed in the client's sandbox settings (below). The setting also covers later uploads.\n2. The PUT run from another machine: a presigned URL works from any HTTP client, such as `curl -D - -X PUT --data-binary @file.pdf \"$URL\"`. `deploy_finalize` then needs the ETag of each part of a multi-part file from those responses.\n\nSandbox settings for outbound HTTPS to the upload host (`us.api.hostsmith.net`, `eu.api.hostsmith.net`, or the S3 host in the failing URL):\n  - **Cursor** (signs: cwd contains `.cursor/`, or `CURSOR_*` env vars) - `~/.cursor/sandbox.json` (user scope) or `<repo>/.cursor/sandbox.json` (repo scope), then reload Cursor:\n    ```json\n    { \"networkPolicy\": { \"allow\": [\"us.api.hostsmith.net\", \"eu.api.hostsmith.net\"] } }\n    ```\n  - **Claude Code** (signs: `CLAUDE_CODE_*` env vars, or `~/.claude/` settings) - `~/.claude/settings.json`. A matching host in `deniedDomains` wins over the allow list:\n    ```json\n    { \"sandbox\": { \"enabled\": true, \"network\": { \"allowedDomains\": [\"us.api.hostsmith.net\", \"eu.api.hostsmith.net\"] } } }\n    ```\n  - **Codex CLI** (signs: `~/.codex/` settings, `CODEX_*` env vars) - `~/.codex/config.toml`. Codex has no per-host allowlist at this layer, so this turns on network access for workspace-write mode; the upload token in the URL bounds the risk:\n    ```toml\n    [sandbox_workspace_write]\n    network_access = true\n    ```\n  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to those hosts. Behind a corporate HTTP proxy, `CONNECT` to them must be permitted, or `NO_PROXY` set for direct routing.\n\nThe token in each URL (`ut=...` on partition-host URLs, `X-Amz-Signature` on S3 URLs) stays valid for 1 hour, so the same URL works again after the change without a new `deploy_create_upload`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID to deploy to (from `list_sites` or `create_site`)."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string",
+                  "description": "File path relative to site root (e.g. `index.html`, `report.pdf`, `assets/video.mp4`)."
+                },
+                "fileSize": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Exact file size in bytes."
+                }
+              },
+              "required": [
+                "fileName",
+                "fileSize"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Files to upload. Most user requests are a single file."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "files"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "deploy_files": {
+      "annotations": {
+        "title": "Deploy files (inline)",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "description": "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the public URL. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` lists the network settings that fix it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID to deploy to (from `list_sites` or `create_site`)."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": "string",
+                  "description": "File path relative to site root (e.g. `index.html`, `assets/style.css`)."
+                },
+                "content": {
+                  "type": "string",
+                  "description": "The file content as a string."
+                }
+              },
+              "required": [
+                "fileName",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Files to deploy. For an HTML site, include an `index.html` as the entry point; otherwise any single file (PDF, image, JSON, etc.) works on its own."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "files"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "deploy_finalize": {
+      "annotations": {
+        "title": "Finalize deploy",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "description": "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding presigned URLs alone does not let an unrelated caller finalize.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID being deployed to (must match the start call)."
+          },
+          "versionId": {
+            "type": "string",
+            "description": "The `versionId` returned by `deploy_create_upload`."
+          },
+          "completions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "uploadId": {
+                  "type": "string",
+                  "description": "S3 multipart upload ID from the start response's `files[fileName].uploadId`."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "S3 object key from the start response's `files[fileName].key`."
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "ETag": {
+                        "type": "string",
+                        "description": "ETag header value from the corresponding PUT response (include surrounding quotes if S3 returned them)."
+                      },
+                      "PartNumber": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Part number matching `partUploadUrls[i].part` from the start response."
+                      }
+                    },
+                    "required": [
+                      "ETag",
+                      "PartNumber"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "ETag + PartNumber for every uploaded part of this file."
+                }
+              },
+              "required": [
+                "uploadId",
+                "key",
+                "parts"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Completions for multi-part uploads. Omit or pass an empty array if every file was single-part."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "versionId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "edit_redirects": {
+      "annotations": {
+        "title": "Edit redirects",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "description": "Apply a batch of adds, updates and deletes to a site's user redirect rules, in order, as one change: all of them or none. Use this, or `set_redirects`, for bulk work rather than many single calls. Rule ids come from `list_redirects` and start with `r_`. File rules can't be changed here: an operation naming a file rule's line answers `FileRule`, with the `line` and the operation's `index`. Pass the `version` from `list_redirects` to refuse the batch if the rules changed since (`StaleVersion`, with the latest version). One invalid rule refuses the batch with `InvalidRules`, listing each error by the operation's `index`. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "add"
+                    },
+                    "rule": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "description": "Source path: exact (`/old-page`), with `:name` placeholders (`/blog/:year/:slug`), or ending in `/*` (`/docs/*`). No query string."
+                        },
+                        "to": {
+                          "type": "string",
+                          "description": "Destination: a path starting with `/`, or an http(s) URL. `:splat` fills in what `*` matched, and `:name` a placeholder's value. The request's query string is carried over."
+                        },
+                        "status": {
+                          "type": "integer",
+                          "description": "301, 302, 303, 307 or 308. Defaults to 301, a permanent move. Use 302 or 307 for a temporary one."
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "position": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Where to add the rule among the user rules, from 0. Defaults to the end."
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "rule"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "update"
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "The rule's id."
+                    },
+                    "rule": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "$ref": "#/properties/operations/items/anyOf/0/properties/rule/properties/from"
+                        },
+                        "to": {
+                          "$ref": "#/properties/operations/items/anyOf/0/properties/rule/properties/to"
+                        },
+                        "status": {
+                          "$ref": "#/properties/operations/items/anyOf/0/properties/rule/properties/status"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "id",
+                    "rule"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "delete"
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "The rule's id."
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1,
+            "description": "Applied in order, each to the list the ones before it left."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The `version` the rules were read at, from `list_redirects`. Omit to apply the batch to whatever the latest list is."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "operations"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "get_account": {
+      "annotations": {
+        "title": "Get account",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (max sites, max domains, storage, bandwidth), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "get_site": {
+      "annotations": {
+        "title": "Get site",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Get full details of a specific Hostsmith site by ID, including its public URL (`https://<subdomain>.<domain>`), current deployment status, and configuration. Use after `list_sites` to inspect a single site, or after `deploy_files` / `deploy_finalize` to confirm the site is live and grab the URL to share with the user. Defaults to the user's home partition; pass `partition` explicitly when the site lives in a different one (visible in `list_sites` output).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID returned by `list_sites` or `create_site`."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in (visible in list_sites output). Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "list_domains": {
+      "annotations": {
+        "title": "List domains",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "List domains the user can host sites under. Returns shared hosting domains (e.g. `hostsmith.link`, available to everyone) and custom domains owned by the user's organization. Use this to pick a `domain` value before calling `create_site`. By default queries all partitions and merges; pass `partition` or `shared` to narrow.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Filter by data partition. Omit to query all partitions."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Filter by domain type: true for shared only, false for custom only. Omit for both."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "list_redirects": {
+      "annotations": {
+        "title": "List redirects",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "List a site's redirect rules in the order they are checked; the first match answers. User rules come first: `managedBy: \"user\"`, each with an `id`, kept on the hostname and changed with the redirect tools. Then the live deploy's `_redirects` rules: `managedBy: \"file\"`, each with its `line`, changed only by deploying a new `_redirects`. A file rule with `shadowedBy` never answers, because a user rule for the same path comes first. Returns `version`, which `set_redirects` and `edit_redirects` take to refuse a change if the rules changed since; `total` and a page of at most 1,000 rules from `offset`; the file's report, with the lines it skipped and why, and whether it is `enabled`; and the limits. Redirects apply only on the organization's own custom domains: on a shared domain the report says `notApplied: \"CUSTOM_DOMAIN_REQUIRED\"`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Position of the first rule to return, from 0. Defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Rules to return, at most and by default 1,000."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "list_sites": {
+      "annotations": {
+        "title": "List sites",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "List Hostsmith sites in the user's account. Returns each site's `siteId`, `subdomain`, `domain`, `kind` (`\"redirect\"` for a redirect host, which takes no deploys) and current status - feed `siteId` into `get_site`, `deploy_files`, `deploy_create_upload`, or `delete_site`. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: \"us\"` or `\"eu\"` to limit the query.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Filter by data partition. Omit to query all partitions."
+          }
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "set_redirects": {
+      "annotations": {
+        "title": "Replace redirects",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "description": "Replace all of a site's user redirect rules in one call, all or nothing: pass either `rules` or `text` in the `_redirects` format, one `from to [status]` per line. Use this, or `edit_redirects`, for bulk work, such as moving a list of redirects from another host, rather than many `add_redirect` calls. Rules are checked in the order given, before the live deploy's file rules, and the status defaults to 301. A rule sent with the `id` of an existing rule keeps it. Pass the `version` from `list_redirects` to refuse the change if the rules changed since: the error is `StaleVersion`, with the latest version, so read the rules again and reapply the change. One invalid rule refuses the call with `InvalidRules`, listing each error by the rule's `index` or the text's `line`. The file rules don't change. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes. Rules left out are deleted, and an empty list deletes them all.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "An existing rule's id, to keep it."
+                },
+                "from": {
+                  "type": "string",
+                  "description": "Source path: exact (`/old-page`), with `:name` placeholders (`/blog/:year/:slug`), or ending in `/*` (`/docs/*`). No query string."
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Destination: a path starting with `/`, or an http(s) URL. `:splat` fills in what `*` matched, and `:name` a placeholder's value. The request's query string is carried over."
+                },
+                "status": {
+                  "type": "integer",
+                  "description": "301, 302, 303, 307 or 308. Defaults to 301, a permanent move. Use 302 or 307 for a temporary one."
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The new list, in the order rules are checked. Pass this or `text`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The new list in the `_redirects` format, one `from to [status]` per line, such as `/old /new 301`. Pass this or `rules`."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The `version` the rules were read at, from `list_redirects`. Omit to replace whatever the latest list is."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "switch_file_redirects": {
+      "annotations": {
+        "title": "Switch file redirects",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "description": "Switch the live deploy's `_redirects` rules off, or back on, without a deploy, for example when a deployed file sends visitors to the wrong place. User rules keep applying either way. The switch lasts until it is turned back on or the next deploy goes live. Visitors get the change within about 5 minutes. Answers `NoFileRules` when the live deploy has no `_redirects`. Switched off, none of the file's rules redirect visitors.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "False to stop the file rules, true to apply them again."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    "test_redirect": {
+      "annotations": {
+        "title": "Test redirect",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Test a path against a site's redirect rules, as the site would answer it: the rule that matches, with its `status` and the `location` visitors are sent to, or `match: null` when the path is served as is. Tests the live rules by default. To check a change before saving or deploying it, pass `draftRules` to test in place of the saved user rules, or `draftText` to test in place of the live deploy's `_redirects`. A draft's errors are listed by `index` or `line`, and its valid rules are still tested. Nothing is saved.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "description": "The site ID (from `list_sites`)."
+          },
+          "path": {
+            "type": "string",
+            "description": "The path to test, starting with `/`, with an optional query string, such as `/old-page?ref=mail`."
+          },
+          "draftRules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "An existing rule's id."
+                },
+                "from": {
+                  "type": "string",
+                  "description": "Source path: exact (`/old-page`), with `:name` placeholders (`/blog/:year/:slug`), or ending in `/*` (`/docs/*`). No query string."
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Destination: a path starting with `/`, or an http(s) URL. `:splat` fills in what `*` matched, and `:name` a placeholder's value. The request's query string is carried over."
+                },
+                "status": {
+                  "type": "integer",
+                  "description": "301, 302, 303, 307 or 308. Defaults to 301, a permanent move. Use 302 or 307 for a temporary one."
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "description": "User rules to test in place of the saved ones."
+          },
+          "draftText": {
+            "type": "string",
+            "description": "`_redirects` text to test in place of the live deploy's file."
+          },
+          "partition": {
+            "type": "string",
+            "enum": [
+              "us",
+              "eu"
+            ],
+            "description": "Data partition the site lives in. Omit to use the user's home partition."
+          }
+        },
+        "required": [
+          "siteId",
+          "path"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  }
+}
