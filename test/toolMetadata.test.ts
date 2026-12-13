@@ -124,6 +124,30 @@ test("no text tells the model how to deal with the user", () => {
   assert.deepEqual(found, []);
 });
 
+// Plan limits are facts the model may state; steering the user toward a
+// purchase is not. The user manages their plan at hostsmith.net.
+const UPGRADE_PROMOTION = [
+  /\bupgrad\w*/i,
+  /\b(higher|bigger|larger|paid|premium) plans?\b/i,
+  /\bpricing\b/i,
+  /\bbuy\w*\b/i,
+  /\bpurchas\w*/i,
+];
+
+test("no text promotes upgrading the plan", () => {
+  const found = texts().flatMap(([where, text]) =>
+    UPGRADE_PROMOTION.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
+test("the server instructions say where the plan is managed", () => {
+  assert.match(
+    SERVER_INSTRUCTIONS,
+    /Deleting a site makes room; the user manages the plan at hostsmith\.net\./,
+  );
+});
+
 test("the server instructions stay under 4,000 characters", () => {
   assert.equal(instructions, SERVER_INSTRUCTIONS);
   assert.ok(SERVER_INSTRUCTIONS.length < 4000, `${SERVER_INSTRUCTIONS.length} characters`);
