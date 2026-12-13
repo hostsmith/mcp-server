@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.5 - 2026-12-13
+#### Bug Fixes
+- say confirm means the user confirmed deleting the site - (c980908) - gp42-ops (GitHub)
+- keep create_site destructive and say what confirm means - (06949d2) - gp42-ops (GitHub)
+- state tool effects as facts and set every annotation - (15b2c11) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.4 - 2026-12-11
 #### Bug Fixes
 - say a new site is empty until something is deployed to it - (f3549bb) - gp42-ops (GitHub)
