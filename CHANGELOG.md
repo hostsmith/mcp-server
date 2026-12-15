@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.7 - 2026-12-15
+#### Bug Fixes
+- keep the sandbox on in the blocked-upload guidance - (d4c1055) - gp42-ops (GitHub)
+#### Miscellaneous Chores
+- (**chatgpt-plugin**) list the plugin under Developer Tools - (d7053b4) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.6 - 2026-12-13
 #### Bug Fixes
 - point to hostsmith.net for the plan, not an upgrade - (1198220) - gp42-ops (GitHub)
