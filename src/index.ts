@@ -564,22 +564,22 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
     "deploy_create_upload",
     `Start a direct-to-S3 upload for binary or large files. Use this instead of \`deploy_files\` for binaries (PDF, image, video, zip) or any file > ~1 MB. The MCP server has no access to the user's filesystem and \`deploy_files\` ships content inline through Lambda (capped at ~6 MB JSON-RPC payloads); this tool returns presigned S3 PUT URLs so the file bytes flow directly from your environment to S3, never through the MCP server. A redirect host (\`kind: "redirect"\`) takes no files and answers \`RedirectHostHasNoFiles\`.
 
-**Bundle into a zip first when:** the upload contains more than 3 files OR any file is larger than ~1 MB. The fileWorker auto-extracts a single-zip upload after promotion, so subdirectories are preserved end-to-end and you avoid one PUT round-trip per file. Skip zipping only for the trivial single-small-file case (e.g. one HTML).
+**Zip uploads:** an upload that is a single zip is extracted on the server, with its subdirectories preserved. A site of more than 3 files, or with any file over ~1 MB, goes up as one zip in one upload instead of a PUT per file. A single small file (e.g. one HTML) needs no zip.
 
-  Bash bundle-and-deploy template (adapt the file names):
+  Example in Bash, with placeholder file names:
     TMP=$(mktemp -d)
-    zip -r "$TMP/site.zip" index.html styles.css img/   # add every file/dir to deploy
+    zip -r "$TMP/site.zip" index.html styles.css img/   # every file/dir of the site
     SIZE=$(stat -c%s "$TMP/site.zip" 2>/dev/null || stat -f%z "$TMP/site.zip")
-    # 1. call deploy_create_upload with { siteId, files: [{ fileName: "site.zip", fileSize: $SIZE }] }
-    # 2. PUT $TMP/site.zip to the returned URL(s) per the protocol below, capturing ETag
-    # 3. call deploy_finalize with { siteId, versionId, completions: [...] }
+    # 1. deploy_create_upload takes { siteId, files: [{ fileName: "site.zip", fileSize: $SIZE }] }
+    # 2. $TMP/site.zip goes to the returned URL(s) by HTTP PUT, as described below
+    # 3. deploy_finalize takes { siteId, versionId, completions: [...] }
     # 4. $TMP holds only the zip, which the live site no longer needs after step 3
 
-Three-step protocol:
-1. Call this tool with \`{ siteId, files: [{ fileName, fileSize }] }\`. Receive \`{ versionId, files: { [fileName]: { uploadId, key, partUploadUrls: [{ part, url }], partSize, expiresAt } } }\`.
-2. For each file, slice the bytes into chunks of \`partSize\` and PUT each chunk to its \`partUploadUrls[i].url\`. **Capture the \`ETag\` response header from every PUT** - you will need it for finalize.
+How an upload works:
+1. This tool takes \`{ siteId, files: [{ fileName, fileSize }] }\` and returns \`{ versionId, files: { [fileName]: { uploadId, key, partUploadUrls: [{ part, url }], partSize, expiresAt } } }\`.
+2. The file uploads with an HTTP PUT to its URL. A file larger than \`partSize\` goes up in chunks of \`partSize\`, each to its own \`partUploadUrls[i].url\`. Each PUT response carries an \`ETag\` header, and \`deploy_finalize\` takes the ETags of a multi-part file. Any HTTP client works; the commands below are examples.
 
-   Single-part (small file, one URL): \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`, then grep the response headers for \`ETag\`.
+   Single-part (small file, one URL): \`curl -D - -X PUT --data-binary @file.pdf "$URL"\` prints the response headers, \`ETag\` included.
 
    Multi-part with \`dd\` (no temp files; reads each chunk in place):
      count=$(jq ".files[\\"large.zip\\"].partUploadUrls | length" envelope.json)
@@ -591,7 +591,7 @@ Three-step protocol:
        echo "{ \\"PartNumber\\": $((i+1)), \\"ETag\\": $etag }" >> parts.json
      done
 
-   Multi-part in Python - **prefer this over dd for files > ~50 MB** (parallel PUTs, no temp files, cleaner error handling):
+   Multi-part in Python (parallel PUTs, no temp files; faster than \`dd\` for files > ~50 MB):
      import json, requests
      from concurrent.futures import ThreadPoolExecutor
      env = json.load(open("envelope.json"))
@@ -605,15 +605,15 @@ Three-step protocol:
              return {"PartNumber": p["part"], "ETag": r.headers["ETag"]}
      with ThreadPoolExecutor(max_workers=5) as ex:   # cap concurrency at 5
          parts = list(ex.map(upload_part, info["partUploadUrls"]))
-3. Call \`deploy_finalize\` with \`{ siteId, versionId, completions: [{ uploadId, key, parts: [{ ETag, PartNumber }] }] }\` for every multi-part file. Single-part uploads (\`uploadId\` is empty in the start response) need no completion entry.
+3. \`deploy_finalize\` publishes the upload. It takes \`{ siteId, versionId, completions: [{ uploadId, key, parts: [{ ETag, PartNumber }] }] }\`, with a completion for every multi-part file. Single-part uploads (\`uploadId\` is empty in the start response) need no completion entry.
 
 The site must already exist: \`create_site\` makes one and returns its \`siteId\`. Finalizing the deploy replaces the site's current content with the uploaded files.
 
 This path carries the files as they are. Inlining a binary as base64 or a data URI into HTML/CSS/JSON makes the page larger, defeats browser caching and re-sends the bytes on every redeploy. \`deploy_files\` can't carry a binary meant for this tool: it is capped at ~6 MB and takes text. Downscaling or recompressing a file changes the user's content.
 
 **When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python \`requests\` or \`fetch\`). Two things get the upload done, and the sandbox stays on in both:
-1. The user runs the PUT, on a machine that has the file, with the URL from this tool: \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. This needs no settings change. For a multi-part file, \`deploy_finalize\` needs the ETag of each part from those responses.
-2. In a client that allows hosts one by one, the user adds the one upload host to the project's settings (below). The entry also covers later uploads to that region.
+1. The file uploads with an HTTP PUT to the URL from this tool, and the user can run it themselves on a machine that has the file: \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. This needs no settings change. For a multi-part file, \`deploy_finalize\` needs the ETag of each part from those responses.
+2. In a client that allows hosts one by one, the user can allow the one upload host in the project's settings (below). The entry also covers later uploads to that region.
 
 The upload host is the host in the failing URL: \`us.api.hostsmith.net\` for a site in the \`us\` partition, \`eu.api.hostsmith.net\` for a site in the \`eu\` partition, or the full S3 hostname if the URL has one. One region's host is enough unless the project publishes to both. By client, with \`us\` as the example:
   - **Claude Code** - \`.claude/settings.json\` in the project:
@@ -624,9 +624,9 @@ The upload host is the host in the failing URL: \`us.api.hostsmith.net\` for a s
     \`\`\`json
     { "networkPolicy": { "allow": ["us.api.hostsmith.net"] } }
     \`\`\`
-  - **Codex** - the user runs the upload with the URL the agent gives them.
-  - **claude.ai, Claude Desktop and mobile** - if an upload is blocked, the user runs it with the URL Claude gives them.
-  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to that one host, where the user or their administrator allows it. Otherwise the user runs the upload.
+  - **Codex** - the user can run the upload themselves with the URL the agent gives them.
+  - **claude.ai, Claude Desktop and mobile** - if an upload is blocked, the user can run it themselves with the URL Claude gives them.
+  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to that one host, where the user or their administrator allows it. Otherwise the user can run the upload themselves.
 
 The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on S3 URLs) stays valid for 1 hour, so the same URL works for the user's own upload, or after the settings change, without a new \`deploy_create_upload\`.`,
     {
