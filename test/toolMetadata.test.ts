@@ -148,6 +148,46 @@ test("the server instructions say where the plan is managed", () => {
   );
 });
 
+// A blocked upload never needs a weaker sandbox: the user runs the upload, or
+// allows the one upload host in the project's settings.
+const WIDER_SANDBOX = [
+  /\bnetwork_access\b/i,
+  /\bdanger-full-access\b/i,
+  /\bdangerously\w*/i,
+  /\b(outside|without) (of )?(the |a |its |your )?sandbox/i,
+  /\b(disabl\w*|bypass\w*|turn(s|ed|ing)? off|switch(es|ed|ing)? off) (the |a |its |your )?sandbox/i,
+  /\bsandbox\w* (is )?(off|disabled)\b/i,
+  /"enabled": false/i,
+  /\ball (domains|hosts)\b/i,
+  /\bhome (folder|directory)\b/i,
+  /~\/\.(claude|cursor|codex)\b/i,
+  /\bdeniedDomains\b/i,
+  /\bdeny ?list/i,
+  /\bNO_PROXY\b/i,
+  /\*\.[\w.<>-]*(amazonaws\.com|api\.hostsmith\.net)/i,
+];
+
+test("no text suggests turning the sandbox off or widening it", () => {
+  const docs = ["README.md", "CONTRIBUTING.md", "chatgpt-plugin/README.md", "chatgpt-plugin/plugin.json", ".plugin/plugin.json"].map(
+    (path): [string, string] => [path, readFileSync(new URL(`../${path}`, import.meta.url), "utf-8")],
+  );
+  const found = [...texts(), ...docs].flatMap(([where, text]) =>
+    WIDER_SANDBOX.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
+test("the sandbox examples allow one region's host, in the project's settings", () => {
+  const upload = tools.find((t) => t.name === "deploy_create_upload")?.description ?? "";
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf-8");
+  for (const text of [upload, readme]) {
+    const lists = [...text.matchAll(/"(?:allowedDomains|allow)": (\[[^\]]*\])/g)].map((m) => JSON.parse(m[1]));
+    assert.deepEqual(lists, [["us.api.hostsmith.net"], ["us.api.hostsmith.net"]]);
+    assert.match(text, /`\.claude\/settings\.json` in (the|your) project/);
+    assert.match(text, /`\.cursor\/sandbox\.json` in (the|your) project/);
+  }
+});
+
 test("the server instructions stay under 4,000 characters", () => {
   assert.equal(instructions, SERVER_INSTRUCTIONS);
   assert.ok(SERVER_INSTRUCTIONS.length < 4000, `${SERVER_INSTRUCTIONS.length} characters`);

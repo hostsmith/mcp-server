@@ -197,7 +197,7 @@ Deploying content:
 - deploy_files takes inline text, JSON or HTML under ~1 MB in total. The bytes pass through the MCP server, with a ~6 MB cap.
 - deploy_create_upload + deploy_finalize carry binaries (PDF, image, video, zip), files over ~1 MB, and any file that exists in the client's environment rather than as text. deploy_create_upload returns PUT URLs on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3: the bytes go straight from the client's environment, one HTTP PUT per URL, and each response's \`ETag\` goes to deploy_finalize.
 - The MCP server can't read the user's files: content is read or generated in the client's environment.
-- A PUT that fails with a network, DNS, sandbox or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. Allowing outbound HTTPS to that host fixes it (deploy_create_upload lists the settings for common clients), or the file can be PUT to the same URLs from another machine within an hour.
+- A PUT that fails with a network, DNS, sandbox or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. The user can run the PUT with the same URL within an hour, from a machine that has the file, or allow that one host in the project's sandbox settings (deploy_create_upload has the details for common clients).
 - Binaries inlined as base64 or data URIs make pages larger and defeat caching, and deploy_files isn't built to carry them.
 
 Effects:
@@ -507,7 +507,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_files",
-    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the public URL. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` lists the network settings that fix it.",
+    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the public URL. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` describes how to finish it.",
     {
       siteId: z
         .string()
@@ -611,27 +611,24 @@ The site must already exist: \`create_site\` makes one and returns its \`siteId\
 
 This path carries the files as they are. Inlining a binary as base64 or a data URI into HTML/CSS/JSON makes the page larger, defeats browser caching and re-sends the bytes on every redeploy. \`deploy_files\` can't carry a binary meant for this tool: it is capped at ~6 MB and takes text. Downscaling or recompressing a file changes the user's content.
 
-**When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python \`requests\` or \`fetch\`). Two things fix it:
-1. Outbound HTTPS to the URL's host, allowed in the client's sandbox settings (below). The setting also covers later uploads.
-2. The PUT run from another machine: a presigned URL works from any HTTP client, such as \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. \`deploy_finalize\` then needs the ETag of each part of a multi-part file from those responses.
+**When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python \`requests\` or \`fetch\`). Two things get the upload done, and the sandbox stays on in both:
+1. The user runs the PUT, on a machine that has the file, with the URL from this tool: \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. This needs no settings change. For a multi-part file, \`deploy_finalize\` needs the ETag of each part from those responses.
+2. In a client that allows hosts one by one, the user adds the one upload host to the project's settings (below). The entry also covers later uploads to that region.
 
-Sandbox settings for outbound HTTPS to the upload host (\`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\`, or the S3 host in the failing URL):
-  - **Cursor** (signs: cwd contains \`.cursor/\`, or \`CURSOR_*\` env vars) - \`~/.cursor/sandbox.json\` (user scope) or \`<repo>/.cursor/sandbox.json\` (repo scope), then reload Cursor:
+The upload host is the host in the failing URL: \`us.api.hostsmith.net\` for a site in the \`us\` partition, \`eu.api.hostsmith.net\` for a site in the \`eu\` partition, or the full S3 hostname if the URL has one. One region's host is enough unless the project publishes to both. By client, with \`us\` as the example:
+  - **Claude Code** - \`.claude/settings.json\` in the project:
     \`\`\`json
-    { "networkPolicy": { "allow": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } }
+    { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net"] } } }
     \`\`\`
-  - **Claude Code** (signs: \`CLAUDE_CODE_*\` env vars, or \`~/.claude/\` settings) - \`~/.claude/settings.json\`. A matching host in \`deniedDomains\` wins over the allow list:
+  - **Cursor** - \`.cursor/sandbox.json\` in the project, then reload Cursor:
     \`\`\`json
-    { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net", "eu.api.hostsmith.net"] } } }
+    { "networkPolicy": { "allow": ["us.api.hostsmith.net"] } }
     \`\`\`
-  - **Codex CLI** (signs: \`~/.codex/\` settings, \`CODEX_*\` env vars) - \`~/.codex/config.toml\`. Codex has no per-host allowlist at this layer, so this turns on network access for workspace-write mode; the upload token in the URL bounds the risk:
-    \`\`\`toml
-    [sandbox_workspace_write]
-    network_access = true
-    \`\`\`
-  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to those hosts. Behind a corporate HTTP proxy, \`CONNECT\` to them must be permitted, or \`NO_PROXY\` set for direct routing.
+  - **Codex** - the user runs the upload with the URL the agent gives them.
+  - **claude.ai, Claude Desktop and mobile** - if an upload is blocked, the user runs it with the URL Claude gives them.
+  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to that one host, where the user or their administrator allows it. Otherwise the user runs the upload.
 
-The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on S3 URLs) stays valid for 1 hour, so the same URL works again after the change without a new \`deploy_create_upload\`.`,
+The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on S3 URLs) stays valid for 1 hour, so the same URL works for the user's own upload, or after the settings change, without a new \`deploy_create_upload\`.`,
     {
       siteId: z
         .string()

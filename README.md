@@ -169,12 +169,38 @@ const handler = createFetchHandler({
 
 The MCP transport and OAuth flow run in your client's app process and need no agent-sandbox configuration - if your MCP client connected, those paths are working.
 
-The one place sandboxed agents commonly fail is the **upload PUT** during `deploy_create_upload` + `deploy_finalize`: the bytes go from the agent's shell to the partition API host. From the agent terminal, allow outbound HTTPS (port 443) to:
+The one place sandboxed agents commonly fail is the **upload PUT** during `deploy_create_upload` + `deploy_finalize`: the bytes go from the agent's shell to the API host for the site's region. Keep the sandbox on. Either run the upload yourself, or allow that one host.
 
-- `us.api.hostsmith.net` (for sites in the `us` partition)
-- `eu.api.hostsmith.net` (for sites in the `eu` partition)
+**Run the upload yourself.** Ask the agent for the upload URL, then run this on a machine that has the file. It needs no settings change, and the URL works for one hour:
 
-Sandbox-specific snippets (Cursor `sandbox.json`, Claude Code `settings.json`, Codex `config.toml`, generic firewall guidance) live in the [Network access](https://hostsmith.net/docs/mcp/network-access) docs.
+```bash
+curl -D - -X PUT --data-binary @file.pdf "$URL"
+```
+
+Then tell the agent the upload is done, so it can finish the deploy. For a file uploaded in several parts, also give it the `ETag` header from each response.
+
+**Allow the host**, in a client that allows hosts one by one. Add only the host for your site's region:
+
+- `us.api.hostsmith.net` for sites in the `us` partition
+- `eu.api.hostsmith.net` for sites in the `eu` partition
+
+Add both only if the project publishes to both. These examples use `us`:
+
+- **Claude Code**: `.claude/settings.json` in your project
+
+  ```json
+  { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net"] } } }
+  ```
+
+- **Cursor**: `.cursor/sandbox.json` in your project, then reload Cursor
+
+  ```json
+  { "networkPolicy": { "allow": ["us.api.hostsmith.net"] } }
+  ```
+
+- **Codex**: run the upload yourself with the URL the agent gives you.
+- **claude.ai, Claude Desktop and mobile**: if an upload is blocked, run it yourself with the URL Claude gives you.
+- **Other sandboxes and firewalls**: allow outbound HTTPS (port 443) to that one host, or run the upload yourself.
 
 The server's own calls to the Hostsmith API identify themselves with `User-Agent: hostsmith-mcp-server/<version> hostsmith-js-sdk/<version>`.
 
@@ -183,7 +209,7 @@ The server's own calls to the Hostsmith API identify themselves with `User-Agent
 - **Tool calls return 401**: the OAuth session expired. Reconnect from your MCP client to re-authorize.
 - **OAuth redirect loops**: confirm `MCP_BASE_URL` matches the URL your MCP client uses to reach the server.
 - **Wrong partition**: tool calls accept an explicit `partition` arg; if you omit it, the partition is inferred from your access token.
-- **Upload PUT fails (DNS, refused, proxy, timeout)**: the agent's shell can't reach the partition API host. See [Network access](https://hostsmith.net/docs/mcp/network-access).
+- **Upload PUT fails (DNS, refused, proxy, timeout)**: the agent's shell can't reach the upload host. Run the upload yourself or allow that one host: see [Network access](#network-access).
 - **Inspect the install**: `npx @modelcontextprotocol/inspector npx -y @hostsmith/mcp-server http` to browse tools interactively.
 
 ## Documentation
