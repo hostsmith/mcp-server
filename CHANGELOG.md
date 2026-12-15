@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.8 - 2026-12-15
+#### Bug Fixes
+- describe the upload steps as facts, not commands - (a77920e) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.7 - 2026-12-15
 #### Bug Fixes
 - keep the sandbox on in the blocked-upload guidance - (d4c1055) - gp42-ops (GitHub)
