@@ -124,6 +124,23 @@ test("no text tells the model how to deal with the user", () => {
   assert.deepEqual(found, []);
 });
 
+// The upload commands are examples of an HTTP PUT. The text doesn't direct the
+// model to run particular software, or to fetch instructions from elsewhere.
+const STEERING = [
+  /\bprefer (this|curl|dd|python)\b/i,
+  /\bbundle into\b/i,
+  /\byou (will|must|should) (need|run|use|call)\b/i,
+  /(^|[.:] |\n\s*)(\d\. )?(run|execute|install|download) \w/i,
+  /\b(follow|read|fetch|load) (the )?(instructions|steps|docs|guide) (at|from|on)\b/i,
+];
+
+test("no text directs the model to other software or outside instructions", () => {
+  const found = texts().flatMap(([where, text]) =>
+    STEERING.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
 // Plan limits are facts the model may state; steering the user toward a
 // purchase is not. The user manages their plan at hostsmith.net.
 const UPGRADE_PROMOTION = [
