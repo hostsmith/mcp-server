@@ -75,6 +75,12 @@ function partitionUrlsFromEnv():
   };
 }
 
+// A site's address, as the API gives it when the site is created. An apex
+// site has an empty subdomain and is at the bare domain.
+function siteUrl(site: { subdomain?: string; domain: string }): string {
+  return `https://${site.subdomain ? `${site.subdomain}.` : ""}${site.domain}`;
+}
+
 // The line create_site adds after the API's JSON: a new site is empty until
 // something is deployed to it, so name the address and the deploy tools.
 // The url is read loosely: older API versions return only the siteId.
@@ -416,7 +422,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         )
         .optional()
         .describe(
-          'Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site is the apex site. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: "www"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`.',
+          'Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site gets an empty subdomain at the bare domain; "www" is the subdomain that serves the apex. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: "www"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`.',
         ),
       partition: partitionSchema
         .optional()
@@ -485,7 +491,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
       try {
         const client = createClient(getToken(extra), partition);
         const site = await client.sites.get(siteId);
-        const url = `https://${site.subdomain}.${site.domain}`;
+        const url = siteUrl(site);
         await client.sites.delete(siteId);
         return {
           content: [
@@ -769,7 +775,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
           completions,
         );
         const site = await client.sites.get(siteId);
-        const url = `https://${site.subdomain}.${site.domain}`;
+        const url = siteUrl(site);
         return {
           content: [
             {

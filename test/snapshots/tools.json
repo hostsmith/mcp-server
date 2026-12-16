@@ -71,7 +71,7 @@
           "subdomain": {
             "type": "string",
             "pattern": "^[a-z0-9-]+$",
-            "description": "Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site is the apex site. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: \"www\"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`."
+            "description": "Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site gets an empty subdomain at the bare domain; \"www\" is the subdomain that serves the apex. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: \"www\"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`."
           },
           "partition": {
             "type": "string",
