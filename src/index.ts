@@ -239,10 +239,9 @@ export function buildServer(): McpServer {
   // explicitly, and every tool that writes also sets idempotentHint, so
   // clients can choose their own approval prompts. The descriptions state
   // facts and effects; they don't tell the model how to deal with the user.
-  // - destructiveHint: true when a call creates, deletes, replaces or
-  //   overwrites a site or what it serves: Claude's connector review asks
-  //   for it on tools that modify or delete data. add_redirect only adds a
-  //   rule, so it is false.
+  // - destructiveHint: true on every tool that writes: Claude's connector
+  //   review asks for it on tools that modify or delete data. add_redirect
+  //   only adds a rule, but the rule changes what a live address answers.
   // - openWorldHint: true when a call changes what the public web gets at a
   //   site's address; false when it stays inside the user's account.
   // test/toolMetadata.test.ts checks both, and snapshots the descriptions.
@@ -366,7 +365,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "get_site",
-    "Get full details of a specific Hostsmith site by ID, including its public URL (`https://<subdomain>.<domain>`), current deployment status, and configuration. Use after `list_sites` to inspect a single site, or after `deploy_files` / `deploy_finalize` to confirm the site is live and grab the URL to share with the user. Defaults to the user's home partition; pass `partition` explicitly when the site lives in a different one (visible in `list_sites` output).",
+    "Get one Hostsmith site by ID. Returns its `id`, `subdomain`, `domain`, `kind` (`\"site\"` or `\"redirect\"`) and `siteStatus`. The response has no URL field: the site's address is `https://<subdomain>.<domain>`, or `https://<domain>` when `subdomain` is empty. After `deploy_files` or `deploy_finalize`, `siteStatus` is `UPDATING` while the deploy is processed, then `ACTIVE` once it is live, or `FAILED`. Defaults to the user's home partition; pass `partition` explicitly when the site lives in a different one (visible in `list_sites` output).",
     {
       siteId: z
         .string()
@@ -396,7 +395,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "create_site",
-    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB (uploaded directly to S3). How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
+    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
 
 \`domain\` is one of the domains \`list_domains\` returns for this user, in \`active\` status. A domain that isn't in that list, or isn't active, can't take a new site. \`partition\` must match the partition of the selected domain.
 
@@ -507,7 +506,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_files",
-    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the public URL. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` describes how to finish it.",
+    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the `subdomain` and `domain` that make up the site's address. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` describes how to finish it.",
     {
       siteId: z
         .string()
@@ -562,7 +561,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_create_upload",
-    `Start a direct-to-S3 upload for binary or large files. Use this instead of \`deploy_files\` for binaries (PDF, image, video, zip) or any file > ~1 MB. The MCP server has no access to the user's filesystem and \`deploy_files\` ships content inline through Lambda (capped at ~6 MB JSON-RPC payloads); this tool returns presigned S3 PUT URLs so the file bytes flow directly from your environment to S3, never through the MCP server. A redirect host (\`kind: "redirect"\`) takes no files and answers \`RedirectHostHasNoFiles\`.
+    `Start an upload for binary or large files. Use this instead of \`deploy_files\` for binaries (PDF, image, video, zip) or any file > ~1 MB. The MCP server has no access to the user's filesystem and \`deploy_files\` ships content inline through the MCP server (capped at ~6 MB JSON-RPC payloads); this tool returns PUT URLs, on the Hostsmith API host of the site's partition (\`us.api.hostsmith.net\` or \`eu.api.hostsmith.net\`) or on an S3 storage host, so the file bytes go straight from your environment to that host, never through the MCP server. A redirect host (\`kind: "redirect"\`) takes no files and answers \`RedirectHostHasNoFiles\`.
 
 **Zip uploads:** an upload that is a single zip is extracted on the server, with its subdirectories preserved. A site of more than 3 files, or with any file over ~1 MB, goes up as one zip in one upload instead of a PUT per file. A single small file (e.g. one HTML) needs no zip.
 
@@ -657,7 +656,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Start S3 upload", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    { title: "Start upload", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     async ({ siteId, files, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);
@@ -705,7 +704,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "deploy_finalize",
-    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding presigned URLs alone does not let an unrelated caller finalize.",
+    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding the upload URLs alone does not let an unrelated caller finalize.",
     {
       siteId: z
         .string()
@@ -723,12 +722,12 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
             uploadId: z
               .string()
               .describe(
-                "S3 multipart upload ID from the start response's `files[fileName].uploadId`.",
+                "Multipart upload ID from the start response's `files[fileName].uploadId`.",
               ),
             key: z
               .string()
               .describe(
-                "S3 object key from the start response's `files[fileName].key`.",
+                "Storage key from the start response's `files[fileName].key`.",
               ),
             parts: z
               .array(
@@ -736,7 +735,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
                   ETag: z
                     .string()
                     .describe(
-                      "ETag header value from the corresponding PUT response (include surrounding quotes if S3 returned them).",
+                      "ETag header value from the corresponding PUT response (include the surrounding quotes if the response has them).",
                     ),
                   PartNumber: z
                     .number()
@@ -986,7 +985,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
           "Data partition the site lives in. Omit to use the user's home partition.",
         ),
     },
-    { title: "Add redirect", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    { title: "Add redirect", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     async ({ siteId, from, to, status, position, partition }, extra) => {
       try {
         const client = createClient(getToken(extra), partition);

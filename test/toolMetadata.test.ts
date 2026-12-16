@@ -52,7 +52,7 @@ const EXPECTED: Record<string, Hints> = {
   deploy_finalize: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
   set_redirects: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
   edit_redirects: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
-  add_redirect: { readOnly: false, destructive: false, idempotent: false, openWorld: true },
+  add_redirect: { readOnly: false, destructive: true, idempotent: false, openWorld: true },
   delete_redirect: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
   switch_file_redirects: { readOnly: false, destructive: true, idempotent: true, openWorld: true },
 };
@@ -74,6 +74,11 @@ test("every tool has a title and the expected annotations, all set explicitly", 
       tool.name,
     );
   }
+});
+
+test("every tool that writes is marked destructive", () => {
+  const unmarked = tools.filter((t) => !t.annotations?.readOnlyHint && !t.annotations?.destructiveHint);
+  assert.deepEqual(unmarked.map((t) => t.name), []);
 });
 
 test("delete_site still refuses without confirm: true", async () => {
@@ -138,6 +143,27 @@ test("no text directs the model to other software or outside instructions", () =
   const found = texts().flatMap(([where, text]) =>
     STEERING.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
   );
+  assert.deepEqual(found, []);
+});
+
+// Upload URLs are on the API host or on S3, so no text promises S3 alone
+const S3_ONLY = [/\bpresigned\b/i, /\b(direct|directly)[- ]to[- ]S3\b/i, /\bS3 (PUT|upload)\b/i];
+
+test("no text promises uploads to S3 alone", () => {
+  const titles = tools.map((t): [string, string] => [`${t.name} title`, t.annotations?.title ?? ""]);
+  const found = [...texts(), ...titles].flatMap(([where, text]) =>
+    S3_ONLY.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+  const upload = tools.find((t) => t.name === "deploy_create_upload")?.description ?? "";
+  assert.match(upload, /returns PUT URLs, on the Hostsmith API host .* or on an S3 storage host/);
+});
+
+// The API's site has a subdomain and a domain, but no URL
+test("get_site says how to build the address, and promises no URL field", () => {
+  const getSite = tools.find((t) => t.name === "get_site")?.description ?? "";
+  assert.match(getSite, /The response has no URL field: the site's address is `https:\/\/<subdomain>\.<domain>`/);
+  const found = texts().filter(([, text]) => /`get_site` returns the (public )?URL/i.test(text));
   assert.deepEqual(found, []);
 });
 
