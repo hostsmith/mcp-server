@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.9 - 2026-12-16
+#### Bug Fixes
+- show a bare-domain site's address without a leading dot - (32ca7a6) - gp42-ops (GitHub)
+- match the other descriptions to what the API returns - (912a9e9) - gp42-ops (GitHub)
+- describe what get_site and uploads really return - (eb11959) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.8 - 2026-12-15
 #### Bug Fixes
 - describe the upload steps as facts, not commands - (a77920e) - gp42-ops (GitHub)
