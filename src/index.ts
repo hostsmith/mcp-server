@@ -248,7 +248,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "list_sites",
-    'List Hostsmith sites in the user\'s account. Returns each site\'s `siteId`, `subdomain`, `domain`, `kind` (`"redirect"` for a redirect host, which takes no deploys) and current status - feed `siteId` into `get_site`, `deploy_files`, `deploy_create_upload`, or `delete_site`. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: "us"` or `"eu"` to limit the query.',
+    'List Hostsmith sites in the user\'s account. Returns each site\'s `id`, `subdomain`, `domain`, `kind` (`"redirect"` for a redirect host, which takes no deploys) and `siteStatus`. The `id` is the `siteId` that `get_site`, `deploy_files`, `deploy_create_upload`, `delete_site` and the redirect tools take. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: "us"` or `"eu"` to limit the query.',
     {
       partition: partitionSchema
         .optional()
@@ -329,7 +329,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "get_account",
-    "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (max sites, max domains, storage, bandwidth), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
+    "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (sites, custom domains, storage, upload size), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
     {},
     { title: "Get account", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async (_params, extra) => {
@@ -395,7 +395,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     "create_site",
-    `Create a new Hostsmith site and return its \`siteId\`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
+    `Create a new Hostsmith site and return its \`siteId\` and its address: \`subdomain\`, \`domain\` and \`url\`. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
 
 \`domain\` is one of the domains \`list_domains\` returns for this user, in \`active\` status. A domain that isn't in that list, or isn't active, can't take a new site. \`partition\` must match the partition of the selected domain.
 
@@ -416,7 +416,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
         )
         .optional()
         .describe(
-          'Subdomain prefix; auto-generated if omitted. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: "www"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`.',
+          'Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site is the apex site. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: "www"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`.',
         ),
       partition: partitionSchema
         .optional()
@@ -452,7 +452,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "delete_site",
-    "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working at once and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
+    "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working soon after the call and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
     {
       siteId: z
         .string()
@@ -491,7 +491,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           content: [
             {
               type: "text",
-              text: `Deleted site ${siteId} (${url}). The URL is no longer reachable and content cannot be recovered.`,
+              text: `Deleted site ${siteId} (${url}). The URL stops working shortly and content cannot be recovered.`,
             },
           ],
         };
@@ -704,7 +704,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "deploy_finalize",
-    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding the upload URLs alone does not let an unrelated caller finalize.",
+    "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the site's URL, the version and the status on success; the new version goes live once it is processed, when `get_site` shows `siteStatus` `ACTIVE`. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding the upload URLs alone does not let an unrelated caller finalize.",
     {
       siteId: z
         .string()

@@ -60,7 +60,7 @@
         "idempotentHint": false,
         "openWorldHint": false
       },
-      "description": "Create a new Hostsmith site and return its `siteId`, full URL, and configuration. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: `deploy_files` for small inline text, or `deploy_create_upload` + `deploy_finalize` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.\n\n`domain` is one of the domains `list_domains` returns for this user, in `active` status. A domain that isn't in that list, or isn't active, can't take a new site. `partition` must match the partition of the selected domain.\n\nThe subdomain depends on the domain's capabilities in `list_domains`. `subdomain: \"www\"` serves the bare apex, and works only on a domain with `enableApexDomain: true` (typically a custom domain the user owns). Any other subdomain needs `enableSubdomains: true`. Shared hosting domains (e.g. `*.hostsmith.link`) and most custom domains have `enableApexDomain: false`, so they take only non-apex subdomains. A domain that doesn't support the kind of site asked for (apex or subdomain) can't host it there, and another domain gives the site a different address.\n\nPass `kind: \"redirect\"` to create a redirect host instead of a site: it serves only redirect rules, set afterwards with `set_redirects` or `add_redirect`, and takes no deploys. Its domain must be a custom domain the organization owns (`shared: false` in `list_domains`). On a domain with `enableApexDomain: true`, a redirect host at `subdomain: \"www\"` also forwards the bare apex, which first redirects to `www` and then follows the host's rules.",
+      "description": "Create a new Hostsmith site and return its `siteId` and its address: `subdomain`, `domain` and `url`. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: `deploy_files` for small inline text, or `deploy_create_upload` + `deploy_finalize` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.\n\n`domain` is one of the domains `list_domains` returns for this user, in `active` status. A domain that isn't in that list, or isn't active, can't take a new site. `partition` must match the partition of the selected domain.\n\nThe subdomain depends on the domain's capabilities in `list_domains`. `subdomain: \"www\"` serves the bare apex, and works only on a domain with `enableApexDomain: true` (typically a custom domain the user owns). Any other subdomain needs `enableSubdomains: true`. Shared hosting domains (e.g. `*.hostsmith.link`) and most custom domains have `enableApexDomain: false`, so they take only non-apex subdomains. A domain that doesn't support the kind of site asked for (apex or subdomain) can't host it there, and another domain gives the site a different address.\n\nPass `kind: \"redirect\"` to create a redirect host instead of a site: it serves only redirect rules, set afterwards with `set_redirects` or `add_redirect`, and takes no deploys. Its domain must be a custom domain the organization owns (`shared: false` in `list_domains`). On a domain with `enableApexDomain: true`, a redirect host at `subdomain: \"www\"` also forwards the bare apex, which first redirects to `www` and then follows the host's rules.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -71,7 +71,7 @@
           "subdomain": {
             "type": "string",
             "pattern": "^[a-z0-9-]+$",
-            "description": "Subdomain prefix; auto-generated if omitted. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: \"www\"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`."
+            "description": "Subdomain prefix. If omitted, a name is generated, except on a domain with `enableApexDomain: true`, where the site is the apex site. A redirect host gets no generated name. Lowercase alphanumeric with hyphens only - no dots, uppercase, or underscores. Pass `subdomain: \"www\"` only when the chosen `domain` has `enableApexDomain: true` in `list_domains` (creates the canonical site at `www.<apex>` with the bare apex redirecting to it). For any other subdomain the chosen `domain` must have `enableSubdomains: true`."
           },
           "partition": {
             "type": "string",
@@ -142,7 +142,7 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
-      "description": "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working at once and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
+      "description": "Permanently delete a Hostsmith site and all of its deployed files. The deletion can't be undone: the site's URL stops working soon after the call and its content can't be recovered. The site is deleted only when the call passes `confirm: true`; without it, the call changes nothing and returns an error.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -289,7 +289,7 @@
         "idempotentHint": false,
         "openWorldHint": true
       },
-      "description": "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the live site URL on success. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding the upload URLs alone does not let an unrelated caller finalize.",
+      "description": "Commit a deploy started with `deploy_create_upload`. Pass the `versionId` from the start response and a `completions` array containing the agent-collected ETags for each multi-part file (single-part uploads - those whose start response had an empty `uploadId` - do not need a completion entry). The deploy replaces the site's current content with the uploaded files. Returns the site's URL, the version and the status on success; the new version goes live once it is processed, when `get_site` shows `siteStatus` `ACTIVE`. The site must belong to the authenticated user; bearer-token auth is re-validated server-side, so holding the upload URLs alone does not let an unrelated caller finalize.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -515,7 +515,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (max sites, max domains, storage, bandwidth), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
+      "description": "Get the user's account: organization details (`orgId`, `orgName`), the calling user's home partition under `user.homePartition`, current subscription plan with its limits (sites, custom domains, storage, upload size), and current usage counts. Use to check how much headroom the user has before creating new sites or to confirm plan-tier features. Usage covers every partition: the site and storage counts are the organization's, and custom domains are added up from each partition.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -630,7 +630,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "List Hostsmith sites in the user's account. Returns each site's `siteId`, `subdomain`, `domain`, `kind` (`\"redirect\"` for a redirect host, which takes no deploys) and current status - feed `siteId` into `get_site`, `deploy_files`, `deploy_create_upload`, or `delete_site`. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: \"us\"` or `\"eu\"` to limit the query.",
+      "description": "List Hostsmith sites in the user's account. Returns each site's `id`, `subdomain`, `domain`, `kind` (`\"redirect\"` for a redirect host, which takes no deploys) and `siteStatus`. The `id` is the `siteId` that `get_site`, `deploy_files`, `deploy_create_upload`, `delete_site` and the redirect tools take. It is the current answer to whether the user already has a site at a given FQDN, and it changes with every create and delete. By default queries all data partitions and merges the results; pass `partition: \"us\"` or `\"eu\"` to limit the query.",
       "inputSchema": {
         "type": "object",
         "properties": {
