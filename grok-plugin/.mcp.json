@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hostsmith": {
+      "type": "http",
+      "url": "https://mcp.hostsmith.net/mcp"
+    }
+  }
+}

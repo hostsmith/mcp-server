@@ -1,0 +1,15 @@
+{
+  "name": "hostsmith",
+  "version": "1.0.0",
+  "description": "Publish pages, static sites and files such as PDFs at a live HTTPS link with Hostsmith, update them at the same link, and host them in the EU or the US.",
+  "author": {
+    "name": "Hostsmith",
+    "email": "support@hostsmith.net",
+    "url": "https://hostsmith.net"
+  },
+  "homepage": "https://hostsmith.net/docs/mcp/quick-start/",
+  "repository": "https://github.com/hostsmith/mcp-server",
+  "license": "MIT",
+  "keywords": ["hostsmith", "hostsmith mcp", "publish to hostsmith", "deploy to hostsmith"],
+  "logo": "assets/logo.png"
+}
