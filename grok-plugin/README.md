@@ -4,6 +4,14 @@ Publish what Grok makes at a live HTTPS link with [Hostsmith](https://hostsmith.
 
 This folder is the plugin: a connection to Hostsmith's hosted MCP server and one publishing skill. It has no hooks, scripts or local server.
 
+## Install
+
+```shell
+grok plugin install hostsmith/mcp-server#grok-plugin
+```
+
+Grok asks you to confirm that you trust the plugin: run the same command again with `--trust`.
+
 ## Use it
 
 Try prompts such as:
@@ -40,13 +48,16 @@ The server's tools are listed in the [repository README](../README.md#tools).
 - **Access:** the tools act only on the Hostsmith organization you sign in to. The server can't read your files. It receives only what Grok sends it.
 - **Telemetry:** the plugin contains none. Hostsmith's hosted server records usage analytics, as the [repository README](../README.md#embedding-the-http-handler) says. See the [privacy policy](https://hostsmith.net/privacy-policy/).
 
-## Test it locally
+## Test a change
 
 From a clone of this repository:
 
 ```shell
-grok --plugin-dir ./grok-plugin
+grok plugin validate ./grok-plugin
+grok plugin install ./grok-plugin
 ```
+
+Grok shows what the plugin needs and asks you to confirm with `--trust`. Then start `grok` and sign in to `hostsmith` from `/mcps`. `grok --plugin-dir` isn't enough for this plugin: it loads only hooks, not skills or MCP servers.
 
 `npm test` checks the plugin's files (`test/grokPlugin.test.ts`).
 
