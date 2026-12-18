@@ -39,7 +39,7 @@ Don't put a binary file inline as base64 to get around it.
 
 ## Rules
 
-- Delete a site only when the user asked to delete that site. Deletion is permanent.
+- Delete a site only when the user asked to delete that site. First tell them the site's address and that deletion is permanent, and wait for their yes, even if they asked for the deletion directly. Only then call `delete_site` with `confirm: true`.
 - Publish only the files the user wants public. Leave out secrets, `.env` files and source files the site doesn't need.
 - The Free plan has 1 site, 5 MB of storage and a Hostsmith watermark on the site. `get_account` returns the limits of the user's own plan.
 - "Site limit reached for current plan" isn't a bug. Tell the user: they can update the site they have, delete one, or change the plan at https://hostsmith.net.

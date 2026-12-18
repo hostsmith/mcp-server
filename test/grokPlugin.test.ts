@@ -58,6 +58,10 @@ test("every tool the skill names exists on the server", () => {
   assert.deepEqual(named.filter((name) => !tools.has(name)), []);
 });
 
+test("the skill asks for a yes before it deletes a site", () => {
+  assert.match(skill, /wait for their yes.*Only then call `delete_site` with `confirm: true`/);
+});
+
 test("the text never suggests loosening a sandbox or allowing hosts broadly", () => {
   const banned = [
     /\b(disable|turn(ing)? off|switch(ing)? off|bypass|widen|outside) (of )?(the |your |a )?sandbox/i,
