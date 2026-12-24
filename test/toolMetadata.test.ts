@@ -220,15 +220,49 @@ test("no text suggests turning the sandbox off or widening it", () => {
   assert.deepEqual(found, []);
 });
 
-test("the sandbox examples allow one region's host, in the project's settings", () => {
-  const upload = tools.find((t) => t.name === "deploy_create_upload")?.description ?? "";
+test("the README's settings examples allow one region's host, in the project's settings", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf-8");
-  for (const text of [upload, readme]) {
-    const lists = [...text.matchAll(/"(?:allowedDomains|allow)": (\[[^\]]*\])/g)].map((m) => JSON.parse(m[1]));
-    assert.deepEqual(lists, [["us.api.hostsmith.net"], ["us.api.hostsmith.net"]]);
-    assert.match(text, /`\.claude\/settings\.json` in (the|your) project/);
-    assert.match(text, /`\.cursor\/sandbox\.json` in (the|your) project/);
-  }
+  const lists = [...readme.matchAll(/"(?:allowedDomains|allow)": (\[[^\]]*\])/g)].map((m) => JSON.parse(m[1]));
+  assert.deepEqual(lists, [["us.api.hostsmith.net"], ["us.api.hostsmith.net"]]);
+  assert.match(readme, /`\.claude\/settings\.json` in your project/);
+  assert.match(readme, /`\.cursor\/sandbox\.json` in your project/);
+});
+
+// One server serves every client, so the text names no AI product or client,
+// and leaves client setup to the docs.
+const CLIENT_SPECIFIC = /claude|cursor|codex|chatgpt|openai|anthropic|sandbox/gi;
+
+test("no text names an AI product or client, or a sandbox", () => {
+  const titles = tools.map((t): [string, string] => [`${t.name} title`, t.annotations?.title ?? ""]);
+  const found = [...texts(), ...titles].flatMap(([where, text]) =>
+    [...text.matchAll(CLIENT_SPECIFIC)].map((m) => `${where}: "${m[0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
+// Each description says what its tool does, without arguing against another way
+const COMPARISONS = [
+  /\binstead\b/i,
+  /\brather than\b/i,
+  /\b(better|faster|easier|safer|simpler) than\b/i,
+  /\bunlike\b/i,
+  /\bprefer(s|red|ably)?\b/i,
+  /\bbase64\b/i,
+  /\bdata URIs?\b/i,
+];
+
+test("no text compares a tool with alternatives", () => {
+  const found = texts().flatMap(([where, text]) =>
+    COMPARISONS.filter((re) => re.test(text)).map((re) => `${where}: ${re} matches "${text.match(re)![0]}"`),
+  );
+  assert.deepEqual(found, []);
+});
+
+test("deploy_create_upload says how to finish an upload that can't reach its host", () => {
+  const upload = tools.find((t) => t.name === "deploy_create_upload")?.description ?? "";
+  assert.match(upload, /The user runs the PUT themselves, on a machine that has the file/);
+  assert.match(upload, /The user allows the one host in the failing URL/);
+  assert.match(upload, /The URLs stay valid for 1 hour/);
 });
 
 test("the server instructions stay under 4,000 characters", () => {

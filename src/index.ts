@@ -201,10 +201,9 @@ Redirect hosts:
 Deploying content:
 - A deploy needs an existing site (create_site).
 - deploy_files takes inline text, JSON or HTML under ~1 MB in total. The bytes pass through the MCP server, with a ~6 MB cap.
-- deploy_create_upload + deploy_finalize carry binaries (PDF, image, video, zip), files over ~1 MB, and any file that exists in the client's environment rather than as text. deploy_create_upload returns PUT URLs on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3: the bytes go straight from the client's environment, one HTTP PUT per URL, and each response's \`ETag\` goes to deploy_finalize.
+- deploy_create_upload + deploy_finalize carry binaries (PDF, image, video, zip), files over ~1 MB, and files that exist in the client's environment. deploy_create_upload returns PUT URLs on \`us.api.hostsmith.net\`, \`eu.api.hostsmith.net\` or S3: the bytes go straight from the client's environment, one HTTP PUT per URL, and each response's \`ETag\` goes to deploy_finalize.
 - The MCP server can't read the user's files: content is read or generated in the client's environment.
-- A PUT that fails with a network, DNS, sandbox or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. The user can run the PUT with the same URL within an hour, from a machine that has the file, or allow that one host in the project's sandbox settings (deploy_create_upload has the details for common clients).
-- Binaries inlined as base64 or data URIs make pages larger and defeat caching, and deploy_files isn't built to carry them.
+- A PUT that fails with a network, DNS or proxy error means the client's environment can't reach the upload host, and a retry fails the same way. The user can run the PUT with the same URL within an hour, from a machine that has the file, or allow that one host in their environment's network settings.
 
 Effects:
 - A deploy replaces the site's current content.
@@ -401,13 +400,13 @@ export function buildServer(): McpServer {
 
   server.tool(
     "create_site",
-    `Create a new Hostsmith site and return its \`siteId\` and its address: \`subdomain\`, \`domain\` and \`url\`. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it, so deploy next: \`deploy_files\` for small inline text, or \`deploy_create_upload\` + \`deploy_finalize\` for binaries or files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
+    `Create a new Hostsmith site and return its \`siteId\` and its address: \`subdomain\`, \`domain\` and \`url\`. Use when the user wants to publish or host new content and no suitable site already exists. The new site has no files and serves nothing until you deploy to it: \`deploy_files\` takes small inline text, and \`deploy_create_upload\` + \`deploy_finalize\` take binaries and files over ~1 MB. How a site reference maps to a domain and subdomain is in the server instructions; the rules below are about this tool's parameters.
 
 \`domain\` is one of the domains \`list_domains\` returns for this user, in \`active\` status. A domain that isn't in that list, or isn't active, can't take a new site. \`partition\` must match the partition of the selected domain.
 
 The subdomain depends on the domain's capabilities in \`list_domains\`. \`subdomain: "www"\` serves the bare apex, and works only on a domain with \`enableApexDomain: true\` (typically a custom domain the user owns). Any other subdomain needs \`enableSubdomains: true\`. Shared hosting domains (e.g. \`*.hostsmith.link\`) and most custom domains have \`enableApexDomain: false\`, so they take only non-apex subdomains. A domain that doesn't support the kind of site asked for (apex or subdomain) can't host it there, and another domain gives the site a different address.
 
-Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves only redirect rules, set afterwards with \`set_redirects\` or \`add_redirect\`, and takes no deploys. Its domain must be a custom domain the organization owns (\`shared: false\` in \`list_domains\`). On a domain with \`enableApexDomain: true\`, a redirect host at \`subdomain: "www"\` also forwards the bare apex, which first redirects to \`www\` and then follows the host's rules.`,
+\`kind: "redirect"\` creates a redirect host: it serves only redirect rules, set afterwards with \`set_redirects\` or \`add_redirect\`, and takes no deploys. Its domain must be a custom domain the organization owns (\`shared: false\` in \`list_domains\`). On a domain with \`enableApexDomain: true\`, a redirect host at \`subdomain: "www"\` also forwards the bare apex, which first redirects to \`www\` and then follows the host's rules.`,
     {
       domain: z
         .string()
@@ -512,7 +511,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_files",
-    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the `subdomain` and `domain` that make up the site's address. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nThis tool is for text. Binaries (images, PDFs, video, fonts, zips) go through `deploy_create_upload`: inlined here as base64 or data URIs, they make pages larger, defeat browser caching, and are re-sent on every deploy. When an upload can't reach the upload host, `deploy_create_upload` describes how to finish it.",
+    "Publish in-memory file contents to a Hostsmith site without writing to disk. Use when you have just generated content (an HTML page, a report, JSON data) and the user wants it live. Returns the deployment version and status; `get_site` returns the `subdomain` and `domain` that make up the site's address. The site must already exist: `create_site` makes one and returns its `siteId`. The deploy replaces the site's current content with these files. A redirect host (`kind: \"redirect\"`) takes no files and answers `RedirectHostHasNoFiles`; its rules change through the redirect tools.\n\nTakes text files, under ~1 MB in total. `deploy_create_upload` takes binary files (images, PDFs, video, fonts, zips) and larger files.",
     {
       siteId: z
         .string()
@@ -531,7 +530,7 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
           }),
         )
         .describe(
-          "Files to deploy. For an HTML site, include an `index.html` as the entry point; otherwise any single file (PDF, image, JSON, etc.) works on its own.",
+          "Files to deploy. For an HTML site, include an `index.html` as the entry point; otherwise any single text file (JSON, CSV, etc.) works on its own.",
         ),
       partition: partitionSchema
         .optional()
@@ -567,9 +566,11 @@ Pass \`kind: "redirect"\` to create a redirect host instead of a site: it serves
 
   server.tool(
     "deploy_create_upload",
-    `Start an upload for binary or large files. Use this instead of \`deploy_files\` for binaries (PDF, image, video, zip) or any file > ~1 MB. The MCP server has no access to the user's filesystem and \`deploy_files\` ships content inline through the MCP server (capped at ~6 MB JSON-RPC payloads); this tool returns PUT URLs, on the Hostsmith API host of the site's partition (\`us.api.hostsmith.net\` or \`eu.api.hostsmith.net\`) or on an S3 storage host, so the file bytes go straight from your environment to that host, never through the MCP server. A redirect host (\`kind: "redirect"\`) takes no files and answers \`RedirectHostHasNoFiles\`.
+    `Start an upload of binary files (PDF, image, video, zip) or files over ~1 MB to a Hostsmith site. Takes each file's name and size, and returns PUT URLs, on the Hostsmith API host of the site's partition (\`us.api.hostsmith.net\` or \`eu.api.hostsmith.net\`) or on an S3 storage host. The file's bytes go unchanged from the environment that has the file straight to that host. \`deploy_finalize\` then publishes the upload.
 
-**Zip uploads:** an upload that is a single zip is extracted on the server, with its subdirectories preserved. A site of more than 3 files, or with any file over ~1 MB, goes up as one zip in one upload instead of a PUT per file. A single small file (e.g. one HTML) needs no zip.
+The site must already exist: \`create_site\` makes one and returns its \`siteId\`. Finalizing the deploy replaces the site's current content with the uploaded files. A redirect host (\`kind: "redirect"\`) takes no files and answers \`RedirectHostHasNoFiles\`.
+
+**Zip uploads:** an upload that is a single zip is extracted on the server, with its subdirectories preserved. A site of more than 3 files, or of several files with any over ~1 MB, goes up as one zip. A single file needs no zip.
 
   Example in Bash, with placeholder file names:
     TMP=$(mktemp -d)
@@ -586,7 +587,7 @@ How an upload works:
 
    Single-part (small file, one URL): \`curl -D - -X PUT --data-binary @file.pdf "$URL"\` prints the response headers, \`ETag\` included.
 
-   Multi-part with \`dd\` (no temp files; reads each chunk in place):
+   Multi-part in Bash:
      count=$(jq ".files[\\"large.zip\\"].partUploadUrls | length" envelope.json)
      for i in $(seq 0 $((count-1))); do
        url=$(jq -r ".files[\\"large.zip\\"].partUploadUrls[$i].url" envelope.json)
@@ -596,7 +597,7 @@ How an upload works:
        echo "{ \\"PartNumber\\": $((i+1)), \\"ETag\\": $etag }" >> parts.json
      done
 
-   Multi-part in Python (parallel PUTs, no temp files; faster than \`dd\` for files > ~50 MB):
+   Multi-part in Python, with parallel PUTs:
      import json, requests
      from concurrent.futures import ThreadPoolExecutor
      env = json.load(open("envelope.json"))
@@ -612,28 +613,13 @@ How an upload works:
          parts = list(ex.map(upload_part, info["partUploadUrls"]))
 3. \`deploy_finalize\` publishes the upload. It takes \`{ siteId, versionId, completions: [{ uploadId, key, parts: [{ ETag, PartNumber }] }] }\`, with a completion for every multi-part file. Single-part uploads (\`uploadId\` is empty in the start response) need no completion entry.
 
-The site must already exist: \`create_site\` makes one and returns its \`siteId\`. Finalizing the deploy replaces the site's current content with the uploaded files.
+The URLs stay valid for 1 hour, until \`expiresAt\`.
 
-This path carries the files as they are. Inlining a binary as base64 or a data URI into HTML/CSS/JSON makes the page larger, defeats browser caching and re-sends the bytes on every redeploy. \`deploy_files\` can't carry a binary meant for this tool: it is capped at ~6 MB and takes text. Downscaling or recompressing a file changes the user's content.
+**When a PUT fails** with a network error (connection refused, DNS failure, timeout, proxy error), the environment running it can't reach the upload host, and a retry from there fails the same way. The upload can finish in either of two ways, with the same URL while it is valid:
+1. The user runs the PUT themselves, on a machine that has the file: \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. For a multi-part file, \`deploy_finalize\` needs the ETag of each part from those responses.
+2. The user allows the one host in the failing URL in their environment's network settings, over HTTPS (port 443): \`us.api.hostsmith.net\` for a site in the \`us\` partition, \`eu.api.hostsmith.net\` for a site in the \`eu\` partition, or the full S3 hostname if the URL has one.
 
-**When a PUT fails** with a network error (connection refused, DNS failure, timeout, sandbox denial, proxy 403/407), the environment running the PUT can't reach the upload host, and a retry from the same environment fails the same way. The same holds when the environment has no way to make an HTTP PUT (no curl, Python \`requests\` or \`fetch\`). Two things get the upload done, and the sandbox stays on in both:
-1. The file uploads with an HTTP PUT to the URL from this tool, and the user can run it themselves on a machine that has the file: \`curl -D - -X PUT --data-binary @file.pdf "$URL"\`. This needs no settings change. For a multi-part file, \`deploy_finalize\` needs the ETag of each part from those responses.
-2. In a client that allows hosts one by one, the user can allow the one upload host in the project's settings (below). The entry also covers later uploads to that region.
-
-The upload host is the host in the failing URL: \`us.api.hostsmith.net\` for a site in the \`us\` partition, \`eu.api.hostsmith.net\` for a site in the \`eu\` partition, or the full S3 hostname if the URL has one. One region's host is enough unless the project publishes to both. By client, with \`us\` as the example:
-  - **Claude Code** - \`.claude/settings.json\` in the project:
-    \`\`\`json
-    { "sandbox": { "enabled": true, "network": { "allowedDomains": ["us.api.hostsmith.net"] } } }
-    \`\`\`
-  - **Cursor** - \`.cursor/sandbox.json\` in the project, then reload Cursor:
-    \`\`\`json
-    { "networkPolicy": { "allow": ["us.api.hostsmith.net"] } }
-    \`\`\`
-  - **Codex** - the user can run the upload themselves with the URL the agent gives them.
-  - **claude.ai, Claude Desktop and mobile** - if an upload is blocked, the user can run it themselves with the URL Claude gives them.
-  - **Other sandboxes, firewalls and proxies** - outbound HTTPS (port 443) to that one host, where the user or their administrator allows it. Otherwise the user can run the upload themselves.
-
-The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on S3 URLs) stays valid for 1 hour, so the same URL works for the user's own upload, or after the settings change, without a new \`deploy_create_upload\`.`,
+The first way also works when the environment can't make HTTP requests. Network setup is documented at https://hostsmith.net/docs/mcp/network-access/.`,
     {
       siteId: z
         .string()
@@ -838,7 +824,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "set_redirects",
-    "Replace all of a site's user redirect rules in one call, all or nothing: pass either `rules` or `text` in the `_redirects` format, one `from to [status]` per line. Use this, or `edit_redirects`, for bulk work, such as moving a list of redirects from another host, rather than many `add_redirect` calls. Rules are checked in the order given, before the live deploy's file rules, and the status defaults to 301. A rule sent with the `id` of an existing rule keeps it. Pass the `version` from `list_redirects` to refuse the change if the rules changed since: the error is `StaleVersion`, with the latest version, so read the rules again and reapply the change. One invalid rule refuses the call with `InvalidRules`, listing each error by the rule's `index` or the text's `line`. The file rules don't change. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes. Rules left out are deleted, and an empty list deletes them all.",
+    "Replace all of a site's user redirect rules in one call, all or nothing: pass either `rules` or `text` in the `_redirects` format, one `from to [status]` per line. Saves a whole list at once, such as the redirects of a site that has moved. Rules are checked in the order given, before the live deploy's file rules, and the status defaults to 301. A rule sent with the `id` of an existing rule keeps it. Pass the `version` from `list_redirects` to refuse the change if the rules changed since: the error is `StaleVersion`, with the latest version, so read the rules again and reapply the change. One invalid rule refuses the call with `InvalidRules`, listing each error by the rule's `index` or the text's `line`. The file rules don't change. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes. Rules left out are deleted, and an empty list deletes them all.",
     {
       siteId: z
         .string()
@@ -909,7 +895,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "edit_redirects",
-    "Apply a batch of adds, updates and deletes to a site's user redirect rules, in order, as one change: all of them or none. Use this, or `set_redirects`, for bulk work rather than many single calls. Rule ids come from `list_redirects` and start with `r_`. File rules can't be changed here: an operation naming a file rule's line answers `FileRule`, with the `line` and the operation's `index`. Pass the `version` from `list_redirects` to refuse the batch if the rules changed since (`StaleVersion`, with the latest version). One invalid rule refuses the batch with `InvalidRules`, listing each error by the operation's `index`. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes.",
+    "Apply a batch of adds, updates and deletes to a site's user redirect rules, in order, as one change: all of them or none. Rule ids come from `list_redirects` and start with `r_`. File rules can't be changed here: an operation naming a file rule's line answers `FileRule`, with the `line` and the operation's `index`. Pass the `version` from `list_redirects` to refuse the batch if the rules changed since (`StaleVersion`, with the latest version). One invalid rule refuses the batch with `InvalidRules`, listing each error by the operation's `index`. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise). Visitors get the change within about 5 minutes.",
     {
       siteId: z
         .string()
@@ -973,7 +959,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "add_redirect",
-    "Add one user redirect rule to a site, such as forwarding a moved page to its new path. User rules are checked before the live deploy's `_redirects`, in list order: the rule goes at the end of the user rules, or at `position`. The status defaults to 301, a permanent move. It is added to the latest list, without a version. Returns the rule with its `id`, and the new version. Visitors get it within about 5 minutes; check it with `test_redirect`. Each call is a separate save, so for more than a few rules use `set_redirects` or `edit_redirects`. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise).",
+    "Add one user redirect rule to a site, such as forwarding a moved page to its new path. User rules are checked before the live deploy's `_redirects`, in list order: the rule goes at the end of the user rules, or at `position`. The status defaults to 301, a permanent move. It is added to the latest list, without a version. Returns the rule with its `id`, and the new version. Visitors get it within about 5 minutes; check it with `test_redirect`. Each call saves one rule; `set_redirects` and `edit_redirects` save several in one call. Redirects apply only on the organization's own custom domains (`CustomDomainRequired` otherwise).",
     {
       siteId: z
         .string()
@@ -1010,7 +996,7 @@ The token in each URL (\`ut=...\` on partition-host URLs, \`X-Amz-Signature\` on
 
   server.tool(
     "delete_redirect",
-    "Delete one user redirect rule by its `id`, from `list_redirects`. File rules can't be deleted this way: naming a file rule's line answers `FileRule` with the line. Change the deploy's `_redirects` instead, or switch the file rules off with `switch_file_redirects`. To delete several rules, use `edit_redirects` or `set_redirects`. Visitors stop being redirected within about 5 minutes.",
+    "Delete one user redirect rule by its `id`, from `list_redirects`. File rules can't be deleted this way: naming a file rule's line answers `FileRule` with the line. File rules change when a new `_redirects` is deployed, and `switch_file_redirects` switches them off. `edit_redirects` and `set_redirects` delete several user rules in one call. Visitors stop being redirected within about 5 minutes.",
     {
       siteId: z
         .string()
