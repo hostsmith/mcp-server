@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v1.8.10 - 2026-12-24
+#### Bug Fixes
+- make the tool descriptions neutral - (8de5e0f) - gp42-ops (GitHub)
+#### Documentation
+- ask for a yes before the Grok skill deletes a site - (ca20699) - gp42-ops (GitHub)
+- correct how to install and test the Grok plugin - (69a0788) - gp42-ops (GitHub)
+- add the Hostsmith plugin for Grok Build - (b4ffeea) - gp42-ops (GitHub)
+
+- - -
+
 ## v1.8.9 - 2026-12-16
 #### Bug Fixes
 - show a bare-domain site's address without a leading dot - (32ca7a6) - gp42-ops (GitHub)
